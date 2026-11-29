@@ -45,6 +45,11 @@ test('the sign-in page names the app and offers both providers with their marks'
   assert.match(page, /you return to FORM · My Workout Log/);
 });
 
+test('the passkey sign-in button carries the key mark in the text color and keeps its name', () => {
+  const page = pages['sign-in'];
+  assert.match(page, /data-passkey="sign-in"[^>]*><svg class="mark" viewBox="0 0 24 24" aria-hidden="true"[^>]*stroke="currentColor"[^>]*>[\s\S]*?<\/svg><span>Sign in with a passkey<\/span><\/button>/);
+});
+
 test('the sign-in page escapes the app name and shows the error inside the card', () => {
   const page = signInPage({ returnTo: own, appName: '<b>x</b>', error: 'Refused <now>' });
   assert.doesNotMatch(page, /<b>x<\/b>/);
