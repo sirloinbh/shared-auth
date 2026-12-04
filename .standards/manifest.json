@@ -1,5 +1,5 @@
 {
-  "centralSha": "8ecfe384e1dd6cfcdf4907cdbe41e60f7831517d",
+  "centralSha": "1ef99769184152e931fbef13040c1241ccc66dc7",
   "profile": "service",
   "project": null,
   "files": {
@@ -105,7 +105,7 @@
     },
     ".github/workflows/ci.yml": {
       "mode": "full",
-      "sha256": "786d3dec86802b1e3e90965b7abbd83b1a9b242ea35ee2d79beaec2541d515f4",
+      "sha256": "2183af6e44be4277d3450cfb8c920716bb7efbb0e7792afaf62f70f41ad1d144",
       "source": "templates/service/.github/workflows/ci.yml.tmpl"
     },
     ".gitignore": {
@@ -269,7 +269,7 @@
     },
     "deploy/report.sh": {
       "mode": "full",
-      "sha256": "308b10e6b563ee678ca83e841c93fcb3047a27bf905ca01994b6ff34d7a23a3e",
+      "sha256": "6c221fc12926ca066d137d36eb8083206ed154c4b6cc0e970ad1737d3faf0cd4",
       "source": "templates/deploy/deploy/report.sh.tmpl"
     },
     "deploy/report.timer": {
@@ -291,6 +291,11 @@
       "mode": "full",
       "sha256": "f6a119028e92e408b0c8df84c336baa6b073bbf221b70be33c7e5976e39e66e2",
       "source": "templates/deploy/deploy/ssm-get.sh.tmpl"
+    },
+    "LICENSE": {
+      "mode": "full",
+      "sha256": "27a3b8369bfd234cb91ba0a299afba3cec8befc7e06286a365a42d5854bf4578",
+      "source": "templates/common/LICENSE"
     },
     "skills/orca-lanes/SKILL.md": {
       "mode": "full",
