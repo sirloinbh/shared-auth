@@ -165,6 +165,8 @@ export function authOptions(
       cookiePrefix: 'sirloinbh',
       useSecureCookies: config.production,
       crossSubDomainCookies: { enabled: config.production, domain: config.rootDomain },
+      // Pinned, although they are Better Auth's defaults: a library change must not weaken the one gate (ASVS V3, #88).
+      defaultCookieAttributes: { httpOnly: true, sameSite: 'lax' },
     },
     telemetry: { enabled: false },
   };

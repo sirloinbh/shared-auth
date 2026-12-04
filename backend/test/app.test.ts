@@ -101,6 +101,13 @@ test('the session cookie is the one @sirloinbh/auth-client reads, shared with th
   assert.equal(prod.authCookies.sessionToken.attributes.domain, 'daysofme.com');
 });
 
+test('the session cookie is HttpOnly and SameSite=Lax everywhere, and Secure with the root domain in production (ASVS V3, #88)', async () => {
+  const local = (await setup().auth.$context).authCookies.sessionToken.attributes;
+  assert.deepEqual({ httpOnly: local.httpOnly, sameSite: local.sameSite, secure: local.secure, path: local.path, domain: local.domain }, { httpOnly: true, sameSite: 'lax', secure: false, path: '/', domain: undefined });
+  const prod = (await setup({ production: true }).auth.$context).authCookies.sessionToken.attributes;
+  assert.deepEqual({ httpOnly: prod.httpOnly, sameSite: prod.sameSite, secure: prod.secure, path: prod.path, domain: prod.domain }, { httpOnly: true, sameSite: 'lax', secure: true, path: '/', domain: 'daysofme.com' });
+});
+
 test('a session is created only while the email of its user is still allowed', async () => {
   const { auth, db } = setup();
   const ctx = await auth.$context;
