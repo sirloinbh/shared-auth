@@ -1,5 +1,5 @@
 {
-  "centralSha": "91dd2818513ee6053098fa050b767857d988720b",
+  "centralSha": "5d055abf74bfc3a8bc38490e807db364be375112",
   "profile": "service",
   "project": null,
   "files": {
@@ -269,7 +269,7 @@
     },
     "deploy/report.sh": {
       "mode": "full",
-      "sha256": "7e3ac5858426aa2b11a7f8d62c05e163f2a21c96a403d81f0aeed2e060dea1e9",
+      "sha256": "ecd9a7839c917892d114a8515af9283cbc730553b89ebb4ccdaf116a8af2ea41",
       "source": "templates/deploy/deploy/report.sh.tmpl"
     },
     "deploy/report.timer": {
