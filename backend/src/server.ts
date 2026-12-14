@@ -1,6 +1,6 @@
 import pg from 'pg';
 import { createApp } from './app.js';
-import { createAuth, revokeRemovedUsers } from './auth.js';
+import { createAuth, revokeRemovedUsers, syncRoles } from './auth.js';
 import { loadConfig } from './config.js';
 import { alertErrorLine, newDeviceWatcher, pgSeenStore } from './new-device.js';
 import { snsConfigFrom, snsSender } from './sns.js';
@@ -22,7 +22,11 @@ const auth = createAuth(config, pool, countUsers, (event) => {
 });
 const app = createApp(auth, { baseURL: config.baseURL, rootDomain: config.rootDomain, ping: async () => void (await pool.query('select 1')) });
 
-const revoked = await revokeRemovedUsers(auth, config.allowedEmails);
+console.log(`sign-up mode: ${config.mode}`);
+const changedRoles = await syncRoles(auth, config.allowedEmails);
+if (changedRoles) console.log(`set the role of ${changedRoles} user(s) from ALLOWED_EMAILS`);
+// Only owner-only mode locks users out of the list; in open mode a user outside it is a normal user.
+const revoked = config.mode === 'open' ? 0 : await revokeRemovedUsers(auth, config.allowedEmails);
 if (revoked) console.log(`signed out ${revoked} user(s) no longer in ALLOWED_EMAILS`);
 
 const server = app.listen(config.port, () => console.log(`auth http://localhost:${config.port}`));

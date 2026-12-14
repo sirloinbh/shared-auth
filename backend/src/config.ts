@@ -1,5 +1,5 @@
 import type { AuthConfig } from './auth.js';
-import { parseAllowedEmails } from './rules.js';
+import { parseAllowedEmails, parseAuthMode } from './rules.js';
 
 const required = (env: NodeJS.ProcessEnv, key: string): string => {
   const value = env[key];
@@ -16,6 +16,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig & {
     rootDomain: required(env, 'ROOT_DOMAIN'),
     secret: required(env, 'BETTER_AUTH_SECRET'),
     allowedEmails,
+    mode: parseAuthMode(env.AUTH_MODE),
+    appEventUrls: (env.APP_EVENT_URLS ?? '').split(',').map((u) => u.trim()).filter(Boolean),
+    appEventSecret: env.APP_EVENT_SECRET ?? '',
     github: { clientId: required(env, 'GITHUB_CLIENT_ID'), clientSecret: required(env, 'GITHUB_CLIENT_SECRET') },
     google: { clientId: required(env, 'GOOGLE_CLIENT_ID'), clientSecret: required(env, 'GOOGLE_CLIENT_SECRET') },
     production: env.NODE_ENV === 'production',
