@@ -65,8 +65,12 @@ test('the role reaches the session and cannot be set by a request', async () => 
     const cookie = sessionCookie(await signInWithGitHub(base, { id: 7, email: 'guest@example.net' }, CLIENT));
     const get = async () => (await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie } })).json()) as { user: { id: string; role: string } };
     assert.equal((await get()).user.role, 'user');
-    await fetch(`${base}/api/auth/update-user`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE_URL, cookie }, body: JSON.stringify({ role: 'owner' }) });
-    assert.equal((await get()).user.role, 'user');
+    const before = await get();
+    assert.equal((before.user as { plan?: string }).plan, 'free');
+    assert.equal((before.user as { consentVersion?: string | null }).consentVersion ?? null, null);
+    await fetch(`${base}/api/auth/update-user`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE_URL, cookie }, body: JSON.stringify({ role: 'owner', plan: 'pro', consentVersion: '2026-01' }) });
+    const after = (await get()).user as { role: string; plan?: string; consentVersion?: string | null };
+    assert.deepEqual([after.role, after.plan, after.consentVersion ?? null], ['user', 'free', null]);
   } finally {
     server.close();
   }

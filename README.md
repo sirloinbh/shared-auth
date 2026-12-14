@@ -125,6 +125,7 @@ Set by `AUTH_MODE` (SSM `/sirloinbh/shared-auth/auth-mode`; empty means `owner-o
 | On start | Sessions of users no longer in `ALLOWED_EMAILS` are deleted | Not done |
 
 - **Role**: every user has `role`: `owner` for an email in `ALLOWED_EMAILS` (in both modes), otherwise `user`. It is set only by the server (never by a request), returned in the session (`/api/auth/get-session` → `user.role`), and re-synced from `ALLOWED_EMAILS` on every start, so a user created before roles existed gets one.
+- **Plan and consent version**: the session also carries `user.plan` (`free` until shared-billing sets it) and `user.consentVersion` (empty until the consent gate records one). Like `role`, they are set only by the server; a request to `update-user` cannot change them.
 - **Delete my account**: a signed-in user with the `user` role can delete their account (`POST /api/auth/delete-user`, from a session younger than a day). The owner role is refused. After the deletion shared-auth posts `{"event":"user.deleted","userId","at"}` to each address in `APP_EVENT_URLS` (private Docker addresses, comma-separated) with `Authorization: Bearer <APP_EVENT_SECRET>`, and writes one `user_deleted` log line (a failing app is listed by host and status, never blocks the deletion). Each app must delete that user's data when it receives the event.
 
 ## Registry values

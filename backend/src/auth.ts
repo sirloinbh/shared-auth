@@ -120,7 +120,12 @@ export function authOptions(
     },
     user: {
       // The role is set here only (input: false), never from a request: ALLOWED_EMAILS is the owner list.
-      additionalFields: { role: { type: 'string', required: false, defaultValue: 'user', input: false } },
+      // plan is free until shared-billing sets it (#1625); consentVersion is empty until the consent gate (#1593) records one.
+      additionalFields: {
+        role: { type: 'string', required: false, defaultValue: 'user', input: false },
+        plan: { type: 'string', required: false, defaultValue: 'free', input: false },
+        consentVersion: { type: 'string', required: false, input: false },
+      },
       // A user may delete their own account; the owner may not, so the owner cannot lose the sign-in by a click.
       deleteUser: {
         enabled: true,
