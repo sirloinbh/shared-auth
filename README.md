@@ -2,7 +2,7 @@
 
 One sign-in for every daysofme app ([ADR-0015](https://github.com/sirloinbh/project-standards/blob/main/docs/adr/0015-shared-sign-in.md)). It runs at `https://auth.daysofme.com` on the shared server, next to the apps.
 
-- Sign in with GitHub or Google. Only the emails in `ALLOWED_EMAILS` may sign in, and they form one owner: the first sign-in creates the owner, and the other provider is linked on `/account`.
+- Sign in with GitHub or Google. `AUTH_MODE` picks who may sign up (#97, ADR-0033): `owner-only` (the default) lets only the emails in `ALLOWED_EMAILS` sign in, and they form one owner: the first sign-in creates the owner, and the other provider is linked on `/account`. `open` lets anyone with a GitHub or Google account sign up. See "Sign-up modes and roles" below.
 - A passkey registered on `/account` is the emergency way in when GitHub and Google are both unavailable (#54). It is tied to `auth.daysofme.com` (the WebAuthn relying party), and a passkey sign-in still has to pass the `ALLOWED_EMAILS` check.
 - `ALLOWED_EMAILS` is checked when the owner is created and again whenever a session is created, so a removed email cannot sign in again. Changing `ALLOWED_EMAILS` needs a restart (`bash deploy/deploy.sh`); on start the API deletes the open sessions of every user whose email is no longer listed, and logs how many it signed out.
 - The session cookie (`__Secure-sirloinbh.session_token`) is set on `daysofme.com`, so every app subdomain receives it. Apps check it with [`@sirloinbh/auth-client`](https://github.com/sirloinbh/project-standards/tree/main/packages/auth-client) over the private Docker network `shared-auth` (`http://shared-auth-api:3110`).
@@ -113,6 +113,19 @@ A successful sign-in from an IP or a device the owner has not signed in from bef
 - The alert is off unless all four keys are set: `AWS_ALERT_REGION`, `AWS_ALERT_ACCESS_KEY_ID`, `AWS_ALERT_SECRET_ACCESS_KEY`, `AWS_ALERT_TOPIC_ARN` (`.env.example`; all four come from SSM under `/sirloinbh/shared-auth/alert-*`). The IAM user is the alert user of #105, which may only `sns:Publish` on that topic (and send the server metrics). The start log says `new sign-in alert: sns on` or `off` (check with `docker logs shared-auth-api-1 2>&1 | grep "new sign-in alert"`).
 - The request is signed with AWS Signature Version 4 from `node:crypto` and sent with `fetch`; there is no AWS SDK package.
 - A failed send never blocks the sign-in. It writes one `"level":"error"` line (`"event":"sign_in_alert_failed"`, the HTTP status only), which the daily report counts.
+
+## Sign-up modes and roles
+
+Set by `AUTH_MODE` (SSM `/sirloinbh/shared-auth/auth-mode`; empty means `owner-only`; any other value than `owner-only` or `open` stops the start, so a typo cannot open sign-up). It is one setting for the whole service; the per-app mode (#1592) will refuse a user inside an owner-only app.
+
+| | `owner-only` | `open` |
+|---|---|---|
+| New user | Only an email in `ALLOWED_EMAILS`, and only the first one | Any GitHub or Google account |
+| Session | Created only while the email is still in `ALLOWED_EMAILS` | Created for any user |
+| On start | Sessions of users no longer in `ALLOWED_EMAILS` are deleted | Not done |
+
+- **Role**: every user has `role`: `owner` for an email in `ALLOWED_EMAILS` (in both modes), otherwise `user`. It is set only by the server (never by a request), returned in the session (`/api/auth/get-session` → `user.role`), and re-synced from `ALLOWED_EMAILS` on every start, so a user created before roles existed gets one.
+- **Delete my account**: a signed-in user with the `user` role can delete their account (`POST /api/auth/delete-user`, from a session younger than a day). The owner role is refused. After the deletion shared-auth posts `{"event":"user.deleted","userId","at"}` to each address in `APP_EVENT_URLS` (private Docker addresses, comma-separated) with `Authorization: Bearer <APP_EVENT_SECRET>`, and writes one `user_deleted` log line (a failing app is listed by host and status, never blocks the deletion). Each app must delete that user's data when it receives the event.
 
 ## Registry values
 

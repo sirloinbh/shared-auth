@@ -1,9 +1,10 @@
-// The Better Auth instance: GitHub and Google, a passkey as the emergency way in (#54), one owner, one session cookie for every app subdomain
+// The Better Auth instance: GitHub and Google, a passkey as the emergency way in (#54), owner-only or open sign-up with roles (#97), one session cookie for every app subdomain
 // (ADR-0015 in sirloinbh/project-standards).
 import { passkey } from '@better-auth/passkey';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { APIError, getIP } from 'better-auth/api';
-import { isAllowedEmail, newUserProblem, REFUSALS, type RefusalReason } from './rules.js';
+import { type AppEventConfig, notifyUserDeleted } from './app-events.js';
+import { type AuthMode, isAllowedEmail, newUserProblem, REFUSALS, type RefusalReason, roleFor } from './rules.js';
 import { consoleSignInLog, maskEmail, type SignInLog } from './signin-log.js';
 
 export type AuthConfig = {
@@ -11,7 +12,13 @@ export type AuthConfig = {
   baseURL: string;
   rootDomain: string;
   secret: string;
+  /** The owner emails. In owner-only mode they are the only emails that may sign in; in open mode they get the owner role. */
   allowedEmails: string[];
+  /** owner-only (default) or open sign-up (ADR-0033, #97). */
+  mode?: AuthMode;
+  /** Where `user.deleted` is posted (private app addresses) and the shared secret. */
+  appEventUrls?: string[];
+  appEventSecret?: string;
   github: { clientId: string; clientSecret: string };
   google: { clientId: string; clientSecret: string };
   /** Secure cookies and the parent-domain cookie are for the real HTTPS address only. */
@@ -111,6 +118,21 @@ export function authOptions(
       github: { clientId: config.github.clientId, clientSecret: config.github.clientSecret },
       google: { clientId: config.google.clientId, clientSecret: config.google.clientSecret },
     },
+    user: {
+      // The role is set here only (input: false), never from a request: ALLOWED_EMAILS is the owner list.
+      additionalFields: { role: { type: 'string', required: false, defaultValue: 'user', input: false } },
+      // A user may delete their own account; the owner may not, so the owner cannot lose the sign-in by a click.
+      deleteUser: {
+        enabled: true,
+        beforeDelete: async (user) => {
+          if ((user as { role?: string }).role === 'owner') throw new APIError('FORBIDDEN', { message: 'The owner account cannot be deleted here.' });
+        },
+        afterDelete: async (user) => {
+          const failures = await notifyUserDeleted({ urls: config.appEventUrls ?? [], secret: config.appEventSecret ?? '' }, user.id);
+          console.log(JSON.stringify({ time: new Date().toISOString(), level: failures.length ? 'warn' : 'info', event: 'user_deleted', userId: user.id, apps: (config.appEventUrls ?? []).length, failures }));
+        },
+      },
+    },
     account: {
       // The owner's GitHub and Google emails differ, so the second provider is linked explicitly from /account.
       accountLinking: { enabled: true, trustedProviders: ['github', 'google'], allowDifferentEmails: true },
@@ -119,8 +141,9 @@ export function authOptions(
       user: {
         create: {
           before: async (user, ctx) => {
-            const problem = newUserProblem(user.email, config.allowedEmails, await countUsers());
-            if (!problem) return;
+            const role = roleFor(user.email, config.allowedEmails);
+            const problem = newUserProblem(user.email, config.allowedEmails, config.mode === 'open' ? 0 : await countUsers(), config.mode);
+            if (!problem) return { data: { ...user, role } };
             const outcome = problem.reason === 'second_user' ? 'refused_second_user' : 'refused_not_allowed';
             signInLog({ outcome, provider: providerOf(ctx), email: maskEmail(user.email), ...client(ctx) });
             throw refused(problem.reason);
@@ -129,8 +152,9 @@ export function authOptions(
       },
       session: {
         create: {
-          // ALLOWED_EMAILS is checked again at every sign-in, so removing an email locks that user out.
+          // In owner-only mode ALLOWED_EMAILS is checked again at every sign-in, so removing an email locks that user out.
           before: async (session, ctx) => {
+            if (config.mode === 'open') return;
             if (!isAllowedEmail(await findUserEmail(session.userId), config.allowedEmails)) {
               signInLog({ outcome: 'refused_not_allowed', provider: providerOf(ctx), userId: session.userId, ...client(ctx) });
               throw refused('not_allowed');
@@ -194,6 +218,23 @@ export async function revokeRemovedUsers(auth: Auth, allowedEmails: string[]): P
   const removed = (await internalAdapter.listUsers()).filter((u) => !isAllowedEmail(u.email, allowedEmails));
   for (const user of removed) await internalAdapter.deleteUserSessions(user.id);
   return removed.length;
+}
+
+/**
+ * Sets every user's role from ALLOWED_EMAILS: the owner role for a listed email, otherwise user. Run on
+ * start, so rows from before roles existed (no role) get one, and a change to the list takes effect with
+ * the restart. Returns how many users changed.
+ */
+export async function syncRoles(auth: Auth, allowedEmails: string[]): Promise<number> {
+  const { internalAdapter } = await auth.$context;
+  let changed = 0;
+  for (const user of await internalAdapter.listUsers()) {
+    const role = roleFor(user.email, allowedEmails);
+    if ((user as { role?: string }).role === role) continue;
+    await internalAdapter.updateUser(user.id, { role });
+    changed += 1;
+  }
+  return changed;
 }
 
 export type Auth = ReturnType<typeof createAuth>;

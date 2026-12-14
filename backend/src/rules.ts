@@ -1,5 +1,20 @@
 // Who may sign in, and where the browser may be sent afterwards (ADR-0015 in sirloinbh/project-standards).
 
+/** owner-only: only ALLOWED_EMAILS, one owner (ADR-0015). open: anyone with a Google or GitHub account signs up (ADR-0033). */
+export type AuthMode = 'owner-only' | 'open';
+
+/** Reads AUTH_MODE; empty means owner-only, anything else unknown is an error so a typo cannot open sign-up. */
+export function parseAuthMode(value: string | undefined): AuthMode {
+  const v = (value ?? '').trim().toLowerCase();
+  if (!v || v === 'owner-only') return 'owner-only';
+  if (v === 'open') return 'open';
+  throw new Error(`AUTH_MODE must be "owner-only" or "open", got "${value}"`);
+}
+
+/** The role a user gets: the owner for an email in ALLOWED_EMAILS, otherwise a plain user. */
+export type Role = 'owner' | 'user';
+export const roleFor = (email: string | null | undefined, allowed: string[]): Role => (isAllowedEmail(email, allowed) ? 'owner' : 'user');
+
 /** Parses ALLOWED_EMAILS ("a@x.com,b@y.com") into lowercase addresses. */
 export function parseAllowedEmails(value: string | undefined): string[] {
   return (value ?? '')
@@ -17,7 +32,8 @@ export function isAllowedEmail(email: string | null | undefined, allowed: string
  * Decides whether a new user may be created. There is one owner: the first allowed sign-in creates
  * that user, and the other provider is linked from /account instead of creating a second user.
  */
-export function newUserProblem(email: string | null | undefined, allowed: string[], existingUsers: number): NewUserProblem | null {
+export function newUserProblem(email: string | null | undefined, allowed: string[], existingUsers: number, mode: AuthMode = 'owner-only'): NewUserProblem | null {
+  if (mode === 'open') return null;
   if (!isAllowedEmail(email, allowed)) return { reason: 'not_allowed', message: REFUSALS.not_allowed };
   if (existingUsers > 0) return { reason: 'second_user', message: REFUSALS.second_user };
   return null;

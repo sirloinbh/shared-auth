@@ -40,6 +40,10 @@ services:
       ROOT_DOMAIN: ${ROOT_DOMAIN:-daysofme.com}
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?set BETTER_AUTH_SECRET}
       ALLOWED_EMAILS: ${ALLOWED_EMAILS:?set ALLOWED_EMAILS}
+      # Sign-up mode (#97): owner-only unless set to open. user.deleted goes to APP_EVENT_URLS with the secret as a Bearer token.
+      AUTH_MODE: ${AUTH_MODE:-owner-only}
+      APP_EVENT_URLS: ${APP_EVENT_URLS:-}
+      APP_EVENT_SECRET: ${APP_EVENT_SECRET:-}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?set GITHUB_CLIENT_ID}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?set GITHUB_CLIENT_SECRET}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID}
