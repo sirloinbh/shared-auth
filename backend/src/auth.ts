@@ -3,7 +3,8 @@
 import { passkey } from '@better-auth/passkey';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { APIError, getIP } from 'better-auth/api';
-import { type AppEventConfig, notifyUserDeleted } from './app-events.js';
+import { notifyUserDeleted } from './app-events.js';
+import { consentTable } from './consent.js';
 import { type AuthMode, isAllowedEmail, newUserProblem, REFUSALS, type RefusalReason, roleFor } from './rules.js';
 import { consoleSignInLog, maskEmail, type SignInLog } from './signin-log.js';
 
@@ -125,6 +126,8 @@ export function authOptions(
         role: { type: 'string', required: false, defaultValue: 'user', input: false },
         plan: { type: 'string', required: false, defaultValue: 'free', input: false },
         consentVersion: { type: 'string', required: false, input: false },
+        // The version of the separate sensitive-data consent (health and body data), empty when not given or withdrawn.
+        sensitiveConsent: { type: 'string', required: false, input: false },
       },
       // A user may delete their own account; the owner may not, so the owner cannot lose the sign-in by a click.
       deleteUser: {
@@ -174,6 +177,8 @@ export function authOptions(
       },
     },
     plugins: [
+      // The consent records (#103).
+      consentTable,
       // A passkey works only on this service's host (the relying party), so the browser offers it only on
       // the auth pages. Registering one needs a signed-in session (the plugin's default). Its sign-in creates
       // the session through the hooks above, so the allow list still applies.

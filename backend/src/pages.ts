@@ -192,6 +192,33 @@ ${button('/api/auth/sign-out', {}, 'Sign out', { done: '/sign-in' })}`,
   );
 }
 
+/** The consent page (#103). The terms and privacy texts are placeholders until project-standards#1323 supplies them. */
+export function consentPage({ returnTo, appName, version, accepted, sensitive }: { returnTo: string; appName: string; version: string; accepted: boolean; sensitive: boolean }): string {
+  const buttons = accepted
+    ? `<p class="hint">You accepted version ${escape(version)}. Sensitive data: <strong>${sensitive ? 'allowed' : 'not allowed'}</strong>.</p>
+${sensitive ? button('/account/consent', { sensitive: false }, 'Withdraw the sensitive-data consent', { done: `/consent?returnTo=${encodeURIComponent(returnTo)}` }) : button('/account/consent', { sensitive: true }, 'Allow sensitive data', { done: `/consent?returnTo=${encodeURIComponent(returnTo)}` })}
+<p class="hint"><a href="${escape(returnTo)}">Continue to ${escape(appName)}</a></p>`
+    : `${button('/account/consent', { sensitive: false }, 'Agree and continue', { done: returnTo, kind: 'primary' })}
+${button('/account/consent', { sensitive: true }, 'Agree, and allow sensitive data', { done: returnTo })}`;
+  return layout(
+    'Consent',
+    `<h1>Before you continue</h1>
+<p class="lead">to use <strong>${escape(appName)}</strong>, read and accept the <a href="/terms">terms of service</a> and the <a href="/privacy">privacy policy</a> (version ${escape(version)}).</p>
+<p class="hint">Sensitive data means health and body data, such as workouts, diet and sleep. Apps that keep it work only if you also allow it. You can withdraw it here at any time.</p>
+<div class="stack">
+${buttons}
+</div>`,
+    'Your consent is recorded with the time and your IP address.',
+  );
+}
+
+/** The terms of service: a placeholder until project-standards#1323 supplies the text. */
+export function termsPage(): string {
+  return layout('Terms of service', `<h1>Terms of service</h1>
+<p class="lead">Draft</p>
+<div class="doc"><p>The terms of service are being written and will be published here before daysofme opens to other users.</p></div>`, '<a href="/privacy">Privacy policy</a>', '', [], true);
+}
+
 /** Shown instead of returning a signed-in non-owner to an owner-only app (#101). */
 export function privateAppPage({ appName }: { appName: string }): string {
   return layout(

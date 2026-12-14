@@ -3,10 +3,11 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import express from 'express';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
-import { appMode, returnMode, returnName } from './apps.js';
+import { appMode, appSensitive, returnMode, returnName } from './apps.js';
+import { CONSENT_VERSION, type ConsentRow, gateProblem } from './consent.js';
 import type { Auth } from './auth.js';
 import { describeDevice } from './devices.js';
-import { aboutPage, accountPage, PASSKEY_SCRIPT, privacyPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
+import { aboutPage, accountPage, consentPage, PASSKEY_SCRIPT, privacyPage, termsPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
 import { requestLog } from './request-log.js';
 import { renewSessionCookie } from './session-cookie.js';
 import { linkErrorMessage, refusalMessage, safeReturnTo } from './rules.js';
@@ -32,9 +33,9 @@ export const CONTENT_SECURITY_POLICY = [
 // The browser half of the passkey flow (#54), served from the installed package instead of a CDN.
 const WEBAUTHN_JS = readFileSync(join(dirname(createRequire(import.meta.url).resolve('@simplewebauthn/browser')), '..', 'dist', 'bundle', 'index.umd.min.js'), 'utf8');
 
-export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void> };
+export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string };
 
-export function createApp(auth: Auth, { baseURL, rootDomain, ping }: AppOptions) {
+export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -57,14 +58,19 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping }: AppOptions)
   // One line per request with its ID (#64), before Better Auth and every page.
   app.use(requestLog);
 
-  // An app's session check names the app in X-Sirloinbh-App (@sirloinbh/auth-client). For an owner-only app a
-  // signed-in user who is not the owner gets 403, so the app never sees that user (ADR-0033, #101). Other
-  // checks, including a browser's, go to Better Auth as before.
+  // An app's session check names the app in X-Sirloinbh-App (@sirloinbh/auth-client). Before Better Auth answers it,
+  // the gate refuses (403) a signed-in user the app must not serve: a non-owner for an owner-only app (#101), a user
+  // who has not accepted the current terms (#103), or one without the sensitive-data consent for an app with health
+  // data. Checks without the header, including a browser's, go to Better Auth as before.
   app.get('/api/auth/get-session', async (req, res, next) => {
     const name = req.get('x-sirloinbh-app');
-    if (!name || appMode(name) !== 'owner-only') return next();
+    if (!name) return next();
     const current = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
-    if (current && (current.user as { role?: string }).role !== 'owner') return void res.status(403).json({ error: 'owner_only' });
+    if (!current) return next();
+    const user = current.user as { role?: string | null; consentVersion?: string | null; sensitiveConsent?: string | null };
+    if (appMode(name) === 'owner-only' && user.role !== 'owner') return void res.status(403).json({ error: 'owner_only' });
+    const problem = gateProblem(user, { sensitive: appSensitive(name) }, consentVersion);
+    if (problem) return void res.status(403).json({ error: problem });
     next();
   });
 
@@ -89,6 +95,8 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping }: AppOptions)
     const current = await session(req);
     if (current) {
       await renew(req, res, current);
+      // A signed-in user who has not accepted the current terms goes to the consent page first (#103).
+      if (gateProblem(current.user as { role?: string | null; consentVersion?: string | null }, { sensitive: false }, consentVersion) === 'consent_required') return res.redirect(303, `/consent?returnTo=${encodeURIComponent(returnTo)}`);
       // A signed-in non-owner is not sent on to an owner-only app (#101).
       if (returnMode(returnTo) === 'owner-only' && (current.user as { role?: string }).role !== 'owner') return res.status(403).type('html').send(privateAppPage({ appName: returnName(returnTo, baseURL) }));
       return res.redirect(303, returnTo);
@@ -131,6 +139,41 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping }: AppOptions)
     res.json({ status: true });
   });
 
+  // The consent page (#103): the terms and privacy policy of the current version, with a separate choice for sensitive data.
+  app.get('/consent', async (req, res) => {
+    const returnTo = safeReturnTo(query(req.query.returnTo), rootDomain, account);
+    const current = await session(req);
+    if (!current) return res.redirect(303, `/sign-in?returnTo=${encodeURIComponent(returnTo)}`);
+    const user = current.user as { consentVersion?: string | null; sensitiveConsent?: string | null };
+    res.type('html').send(consentPage({ returnTo, appName: returnName(returnTo, baseURL), version: consentVersion, accepted: user.consentVersion === consentVersion, sensitive: user.sensitiveConsent === consentVersion }));
+  });
+
+  // Records the consent: JSON { sensitive: boolean }. Accepting always covers the terms and the privacy policy of the
+  // current version; `sensitive` is the separate choice for health and body data. Sending { sensitive: false } later
+  // withdraws the sensitive-data consent (the terms stay accepted). Same Origin rule as the revoke route.
+  app.post('/account/consent', express.json({ limit: '1kb' }), async (req, res) => {
+    if (req.get('origin') !== new URL(baseURL).origin) return res.status(403).json({ message: 'This request did not come from the account page.' });
+    const current = await session(req);
+    if (!current) return res.status(401).json({ message: 'Sign in again to give your consent.' });
+    if (typeof req.body?.sensitive !== 'boolean') return res.status(400).json({ message: 'Choose whether to allow sensitive data.' });
+    const sensitive: boolean = req.body.sensitive;
+    const user = current.user as { id: string; consentVersion?: string | null; sensitiveConsent?: string | null };
+    const ctx = await auth.$context;
+    const ip = req.get('x-real-ip') ?? null;
+    const record = (document: ConsentRow['document']) => ctx.adapter.create({ model: 'consent', data: { userId: user.id, document, version: consentVersion, acceptedAt: new Date(), ip } });
+    if (user.consentVersion !== consentVersion) {
+      await record('terms');
+      await record('privacy');
+    }
+    if (sensitive && user.sensitiveConsent !== consentVersion) await record('sensitive');
+    if (!sensitive && user.sensitiveConsent) {
+      const open = await ctx.adapter.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: user.id }, { field: 'document', value: 'sensitive' }] });
+      for (const row of open.filter((r) => !r.withdrawnAt)) await ctx.adapter.update({ model: 'consent', where: [{ field: 'id', value: row.id }], update: { withdrawnAt: new Date() } });
+    }
+    await ctx.internalAdapter.updateUser(user.id, { consentVersion, sensitiveConsent: sensitive ? consentVersion : null });
+    res.json({ status: true });
+  });
+
   app.get('/sign-out', (req, res) => {
     const returnTo = safeReturnTo(query(req.query.returnTo), rootDomain, account);
     res.type('html').send(signOutPage({ returnTo, appName: returnName(returnTo, baseURL) }));
@@ -146,6 +189,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping }: AppOptions)
 
   // Public pages the Google consent screen asks for (#77): no session, no scripts.
   app.get('/about', (_req, res) => void res.type('html').send(aboutPage()));
+  app.get('/terms', (_req, res) => void res.type('html').send(termsPage()));
   app.get('/privacy', (_req, res) => void res.type('html').send(privacyPage()));
 
   app.get('/', (_req, res) => res.redirect(303, '/account'));
