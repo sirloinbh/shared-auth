@@ -3,10 +3,10 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import express from 'express';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
-import { returnName } from './apps.js';
+import { appMode, returnMode, returnName } from './apps.js';
 import type { Auth } from './auth.js';
 import { describeDevice } from './devices.js';
-import { aboutPage, accountPage, PASSKEY_SCRIPT, privacyPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
+import { aboutPage, accountPage, PASSKEY_SCRIPT, privacyPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
 import { requestLog } from './request-log.js';
 import { renewSessionCookie } from './session-cookie.js';
 import { linkErrorMessage, refusalMessage, safeReturnTo } from './rules.js';
@@ -57,6 +57,17 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping }: AppOptions)
   // One line per request with its ID (#64), before Better Auth and every page.
   app.use(requestLog);
 
+  // An app's session check names the app in X-Sirloinbh-App (@sirloinbh/auth-client). For an owner-only app a
+  // signed-in user who is not the owner gets 403, so the app never sees that user (ADR-0033, #101). Other
+  // checks, including a browser's, go to Better Auth as before.
+  app.get('/api/auth/get-session', async (req, res, next) => {
+    const name = req.get('x-sirloinbh-app');
+    if (!name || appMode(name) !== 'owner-only') return next();
+    const current = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
+    if (current && (current.user as { role?: string }).role !== 'owner') return void res.status(403).json({ error: 'owner_only' });
+    next();
+  });
+
   // Better Auth reads the raw body itself, so it is mounted before any body parser.
   app.all('/api/auth/*splat', toNodeHandler(auth));
 
@@ -78,6 +89,8 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping }: AppOptions)
     const current = await session(req);
     if (current) {
       await renew(req, res, current);
+      // A signed-in non-owner is not sent on to an owner-only app (#101).
+      if (returnMode(returnTo) === 'owner-only' && (current.user as { role?: string }).role !== 'owner') return res.status(403).type('html').send(privateAppPage({ appName: returnName(returnTo, baseURL) }));
       return res.redirect(303, returnTo);
     }
     res.type('html').send(signInPage({ returnTo, appName: returnName(returnTo, baseURL), error: refusalMessage(query(req.query.error)) }));

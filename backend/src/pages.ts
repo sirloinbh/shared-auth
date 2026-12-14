@@ -192,6 +192,18 @@ ${button('/api/auth/sign-out', {}, 'Sign out', { done: '/sign-in' })}`,
   );
 }
 
+/** Shown instead of returning a signed-in non-owner to an owner-only app (#101). */
+export function privateAppPage({ appName }: { appName: string }): string {
+  return layout(
+    'Private app',
+    `<h1>This app is private</h1>
+<p class="lead"><strong>${escape(appName)}</strong> is not open to other accounts yet.</p>
+<p class="hint">You are signed in, and your other daysofme apps still work.</p>
+<p class="hint"><a href="/account">Go to my account</a></p>`,
+    'Only the owner can use this app.',
+  );
+}
+
 export function signOutPage({ returnTo, appName }: { returnTo: string; appName: string }): string {
   return layout(
     'Sign out',

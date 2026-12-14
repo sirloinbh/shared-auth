@@ -1,15 +1,28 @@
-// The display names of the daysofme apps, by subdomain. Copied from `displayName` and `service.subdomain` in
-// sirloinbh/project-standards registry/projects.json; add a line here when an app is added there.
-const APPS: Record<string, string> = {
-  'workout-memo': 'FORM · My Workout Log',
-  'study-log': 'Study Log',
-  'health-log': 'Diet, Sleep and Health Log',
-  'life-journal': 'Reviews & Diary',
-  'money-ledger': 'Ledger, Assets, Mock Trading',
-  'cert-manager': 'Cert Manager',
-  'plan-routine': 'Plan · Practice · Routine · Feedback',
-  'dev-career-portfolio': 'Dev Career Portfolio',
+// The display names and modes of the daysofme apps, by subdomain. Copied from `displayName`, `service.subdomain` and
+// `auth.mode` (absent means open) in sirloinbh/project-standards registry/projects.json; add a line here when an app is added there.
+type AppMode = 'open' | 'owner-only';
+const APPS: Record<string, { name: string; mode: AppMode }> = {
+  'workout-memo': { name: 'FORM · My Workout Log', mode: 'owner-only' },
+  'study-log': { name: 'Study Log', mode: 'open' },
+  'health-log': { name: 'Diet, Sleep and Health Log', mode: 'owner-only' },
+  'life-journal': { name: 'Reviews & Diary', mode: 'open' },
+  'money-ledger': { name: 'Ledger, Assets, Mock Trading', mode: 'open' },
+  'cert-manager': { name: 'Cert Manager', mode: 'open' },
+  'plan-routine': { name: 'Plan · Practice · Routine · Feedback', mode: 'open' },
+  'dev-career-portfolio': { name: 'Dev Career Portfolio', mode: 'open' },
 };
+
+/** The mode of a registered app (its `auth.mode`); an unknown name is open, as in the registry. */
+export const appMode = (app: string | undefined): AppMode => APPS[app ?? '']?.mode ?? 'open';
+
+/** The mode of the app a return address belongs to; the address must be HTTPS under a registered app subdomain. */
+export function returnMode(returnTo: string): AppMode {
+  try {
+    return appMode(new URL(returnTo).hostname.split('.')[0]);
+  } catch {
+    return 'open';
+  }
+}
 
 /**
  * Names the place a sign-in returns to: the app's display name for a known app subdomain, otherwise the host.
@@ -23,5 +36,5 @@ export function returnName(returnTo: string, ownOrigin: string): string {
     return 'your account';
   }
   if (url.origin === new URL(ownOrigin).origin) return 'your account';
-  return APPS[url.hostname.split('.')[0] ?? ''] ?? url.hostname;
+  return APPS[url.hostname.split('.')[0] ?? '']?.name ?? url.hostname;
 }
