@@ -3,6 +3,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import type { Auth } from './auth.js';
+import type { ConsentRow } from './consent.js';
 import type { EmitSecurityEvent } from './security-events.js';
 
 export type SuspensionLog = (line: Record<string, unknown>) => void;
@@ -15,7 +16,21 @@ const sameToken = (given: string, expected: string) => {
   return a.length === b.length && timingSafeEqual(a, b);
 };
 
-type UserRow = { id: string; role?: string | null; suspendedAt?: Date | string | null };
+type UserRow = {
+  id: string;
+  email?: string | null;
+  name?: string | null;
+  image?: string | null;
+  role?: string | null;
+  plan?: string | null;
+  timeZone?: string | null;
+  locale?: string | null;
+  createdAt?: Date | string | null;
+  suspendedAt?: Date | string | null;
+  suspendedReason?: string | null;
+};
+
+const iso = (d: Date | string | null | undefined) => (d ? new Date(d).toISOString() : null);
 
 /** True when the user has a suspension on record. */
 export const isSuspended = (user: { suspendedAt?: Date | string | null } | null | undefined) => !!user?.suspendedAt;
@@ -27,6 +42,9 @@ export const isSuspended = (user: { suspendedAt?: Date | string | null } | null 
  *
  *   POST /internal/users/:id/suspend   { "reason": "abuse" }   → { status: true }
  *   POST /internal/users/:id/restore                          → { status: true }
+ *   GET  /internal/users?q=&limit=                            → { users: [{ id, email, name, role, plan, suspended, createdAt }] }   (#1661)
+ *   GET  /internal/users/:id                                  → the account data of one user, never app content
+ *   POST /internal/users/:id/sessions/revoke                  → { status: true, revoked: <count> }
  */
 export function internalRouter(auth: Auth, token: string | undefined, log: SuspensionLog = consoleLog, emit?: EmitSecurityEvent) {
   const router = express.Router();
@@ -41,6 +59,62 @@ export function internalRouter(auth: Auth, token: string | undefined, log: Suspe
     const ctx = await auth.$context;
     return { ctx, user: id ? ((await ctx.internalAdapter.findUserById(id)) as UserRow | null) : null };
   };
+
+  // Search by email (contains, case-insensitive) or exact id; an empty q lists the newest users (#1661).
+  router.get('/users', async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 200) : '';
+    const asked = Number(req.query.limit);
+    const limit = Number.isInteger(asked) && asked >= 1 ? Math.min(asked, 50) : 20;
+    const { ctx } = await find(undefined);
+    const sortBy = { field: 'createdAt', direction: 'desc' } as const;
+    const found = new Map<string, UserRow>();
+    if (!q) for (const u of await ctx.adapter.findMany<UserRow>({ model: 'user', limit, sortBy })) found.set(u.id, u);
+    else {
+      const byId = await ctx.internalAdapter.findUserById(q).catch(() => null);
+      if (byId) found.set((byId as UserRow).id, byId as UserRow);
+      for (const u of await ctx.adapter.findMany<UserRow>({ model: 'user', where: [{ field: 'email', value: q.toLowerCase(), operator: 'contains' }], limit, sortBy })) found.set(u.id, u);
+    }
+    const users = [...found.values()].slice(0, limit).map((u) => ({ id: u.id, email: u.email ?? null, name: u.name ?? null, role: u.role ?? 'user', plan: u.plan ?? 'free', suspended: isSuspended(u), createdAt: iso(u.createdAt) }));
+    res.json({ users });
+  });
+
+  router.get('/users/:id', async (req, res) => {
+    const { ctx, user } = await find(req.params.id);
+    if (!user) return void res.status(404).json({ message: 'No such user' });
+    const accounts = await ctx.adapter.findMany<{ providerId: string; createdAt?: Date | string | null }>({ model: 'account', where: [{ field: 'userId', value: user.id }] });
+    const passkeys = await ctx.adapter.findMany<{ id: string }>({ model: 'passkey', where: [{ field: 'userId', value: user.id }] });
+    const consents = await ctx.adapter.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: user.id }] });
+    const now = new Date();
+    const sessions = (await ctx.internalAdapter.listSessions(user.id)).filter((s) => s.expiresAt > now);
+    const lastUsed = sessions.reduce<Date | null>((latest, s) => (!latest || s.updatedAt > latest ? s.updatedAt : latest), null);
+    res.json({
+      id: user.id,
+      email: user.email ?? null,
+      name: user.name ?? null,
+      image: user.image ?? null,
+      role: user.role ?? 'user',
+      plan: user.plan ?? 'free',
+      timeZone: user.timeZone ?? null,
+      locale: user.locale ?? null,
+      createdAt: iso(user.createdAt),
+      suspended: isSuspended(user) ? { at: iso(user.suspendedAt), reason: user.suspendedReason ?? '' } : null,
+      signInMethods: accounts.map((a) => ({ provider: a.providerId, linkedAt: iso(a.createdAt) })),
+      passkeys: passkeys.length,
+      consents: consents.map((c) => ({ document: c.document, version: c.version, acceptedAt: iso(c.acceptedAt), withdrawnAt: iso(c.withdrawnAt) })),
+      sessions: { active: sessions.length, lastUsedAt: iso(lastUsed) },
+    });
+  });
+
+  router.post('/users/:id/sessions/revoke', async (req, res) => {
+    const { ctx, user } = await find(req.params.id);
+    if (!user) return void res.status(404).json({ message: 'No such user' });
+    const now = new Date();
+    const revoked = (await ctx.internalAdapter.listSessions(user.id)).filter((s) => s.expiresAt > now).length;
+    await ctx.internalAdapter.deleteUserSessions(user.id);
+    log({ event: 'account_sessions_revoked', userId: user.id, revoked });
+    emit?.({ type: 'account.sessions_revoked', userId: user.id, details: { revoked } });
+    res.json({ status: true, revoked });
+  });
 
   router.post('/users/:id/suspend', express.json({ limit: '2kb' }), async (req, res) => {
     const { ctx, user } = await find(req.params.id);
