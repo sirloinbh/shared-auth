@@ -10,6 +10,7 @@ import { describeDevice } from './devices.js';
 import { aboutPage, accountPage, consentPage, FORM_SCRIPT, PASSKEY_SCRIPT, privacyPage, termsPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
 import { checkProfile } from './profile.js';
 import type { EmitSecurityEvent } from './security-events.js';
+import type { LegalInfo } from './legal.js';
 import { internalRouter } from './suspension.js';
 import { requestLog } from './request-log.js';
 import { renewSessionCookie } from './session-cookie.js';
@@ -36,9 +37,9 @@ export const CONTENT_SECURITY_POLICY = [
 // The browser half of the passkey flow (#54), served from the installed package instead of a CDN.
 const WEBAUTHN_JS = readFileSync(join(dirname(createRequire(import.meta.url).resolve('@simplewebauthn/browser')), '..', 'dist', 'bundle', 'index.umd.min.js'), 'utf8');
 
-export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined };
+export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; legal?: LegalInfo };
 
-export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent }: AppOptions) {
+export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, legal = { operator: null, officerName: null, contactEmail: null } }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -154,6 +155,29 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     res.type('html').send(consentPage({ returnTo, appName: returnName(returnTo, baseURL), version: consentVersion, accepted: user.consentVersion === consentVersion, sensitive: user.sensitiveConsent === consentVersion }));
   });
 
+  // The user's own account data as a download (#116). No token, no secret: only what the account page already shows,
+  // plus the consent records. Each app adds its own export later.
+  app.get('/account/export', async (req, res) => {
+    const current = await session(req);
+    if (!current) return res.redirect(303, `/sign-in?returnTo=${encodeURIComponent(`${baseURL}/account/export`)}`);
+    const ctx = await auth.$context;
+    const u = current.user as Record<string, unknown> & { id: string };
+    const accounts = await auth.api.listUserAccounts({ headers: fromNodeHeaders(req.headers) });
+    const consents = await ctx.adapter.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: u.id }] });
+    const passkeys = await ctx.adapter.findMany<PasskeyRow>({ model: 'passkey', where: [{ field: 'userId', value: u.id }] });
+    const sessions = await activeSessions(u.id);
+    const data = {
+      exportedAt: new Date().toISOString(),
+      note: 'Your account data held by the daysofme sign-in service. Each app keeps its own data.',
+      profile: { id: u.id, name: u.name ?? null, email: u.email ?? null, image: u.image ?? null, role: u.role ?? 'user', plan: u.plan ?? 'free', timeZone: u.timeZone ?? null, locale: u.locale ?? null, createdAt: u.createdAt ?? null, consentVersion: u.consentVersion ?? null, sensitiveConsent: u.sensitiveConsent ?? null },
+      signInMethods: accounts.map((x) => ({ provider: x.providerId, linkedAt: x.createdAt })),
+      passkeys: passkeys.map((k) => ({ name: k.name ?? null, createdAt: k.createdAt })),
+      consents: consents.map((c) => ({ document: c.document, version: c.version, acceptedAt: c.acceptedAt, ip: c.ip ?? null, withdrawnAt: c.withdrawnAt ?? null })),
+      sessions: sessions.map((s) => ({ device: describeDevice(s.userAgent), ip: s.ipAddress ?? null, signedInAt: s.createdAt, lastUsedAt: s.updatedAt })),
+    };
+    res.set('Content-Disposition', 'attachment; filename="daysofme-account-data.json"').type('json').send(JSON.stringify(data, null, 2));
+  });
+
   // Records the consent: JSON { sensitive: boolean }. Accepting always covers the terms and the privacy policy of the
   // current version; `sensitive` is the separate choice for health and body data. Sending { sensitive: false } later
   // withdraws the sensitive-data consent (the terms stay accepted). Same Origin rule as the revoke route.
@@ -208,8 +232,8 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
 
   // Public pages the Google consent screen asks for (#77): no session, no scripts.
   app.get('/about', (_req, res) => void res.type('html').send(aboutPage()));
-  app.get('/terms', (_req, res) => void res.type('html').send(termsPage()));
-  app.get('/privacy', (_req, res) => void res.type('html').send(privacyPage()));
+  app.get('/terms', (_req, res) => void res.type('html').send(termsPage(legal, consentVersion)));
+  app.get('/privacy', (_req, res) => void res.type('html').send(privacyPage(legal, consentVersion)));
 
   app.get('/', (_req, res) => res.redirect(303, '/account'));
   return app;

@@ -1,3 +1,5 @@
+import { type LegalInfo, missingLegal } from './legal.js';
+
 // The three pages people see: sign in, account (link the other provider, manage passkeys), sign out.
 // Plain HTML; the stylesheet and scripts are files of their own (/assets/pages.css, /assets/pages.js,
 // /assets/passkey.js), so the Content-Security-Policy allows no inline code (#38). The buttons call Better Auth's endpoints.
@@ -198,6 +200,7 @@ export const ACCOUNT_SECTIONS = [
   ['sign-in', 'Sign-in'],
   ['sessions', 'Devices'],
   ['consents', 'Consents'],
+  ['data', 'My data'],
   ['apps', 'My apps'],
   ['ai', 'AI usage'],
   ['plan', 'Plan'],
@@ -245,6 +248,7 @@ ${unlinkNote}
 ${passkeyList(passkeys, canUnlink)}`)}
 ${section('sessions', sessions.length ? sessionList(sessions) : '<h2>Active sessions</h2>' + empty('No other sessions.'))}
 ${section('consents', `<h2>Consents</h2>\n${consents}`)}
+${section('data', `<h2>My data</h2>\n<p class="hint"><a href="/account/export">Download my account data</a> (JSON). Each app will add its own export. Deleting your account is at the bottom of this page.</p>`)}
 ${section('apps', `<h2>My apps</h2>\n${empty('The apps you use and the data each one keeps will be listed here, with export and deletion.')}`)}
 ${section('ai', `<h2>AI usage</h2>\n${empty('Your AI requests and your monthly allowance will be shown here.')}`)}
 ${section('plan', `<h2>Plan and payments</h2>\n<ul class="list"><li><span class="grow"><span class="title">Current plan</span></span><span class="badge">${escape(user.plan ?? 'free')}</span></li></ul>\n${empty('Payments will appear here when paid plans exist.')}`)}
@@ -277,13 +281,6 @@ ${buttons}
   );
 }
 
-/** The terms of service: a placeholder until project-standards#1323 supplies the text. */
-export function termsPage(): string {
-  return layout('Terms of service', `<h1>Terms of service</h1>
-<p class="lead">Draft</p>
-<div class="doc"><p>The terms of service are being written and will be published here before daysofme opens to other users.</p></div>`, '<a href="/privacy">Privacy policy</a>', '', [], true);
-}
-
 /** Shown instead of returning a signed-in non-owner to an owner-only app (#101). */
 export function privateAppPage({ appName }: { appName: string }): string {
   return layout(
@@ -306,57 +303,131 @@ ${button('/api/auth/sign-out', {}, 'Sign out', { done: `/sign-in?returnTo=${enco
   );
 }
 
-/** What daysofme is (#77): the application home page the Google consent screen asks for. Public, no scripts. */
+const value = (v: string | null) => (v ? escape(v) : '<strong>[not set]</strong>');
+
+/** A notice at the top of the legal pages while the operator details are missing. */
+const draftNotice = (legal: LegalInfo) => (missingLegal(legal).length ? `<p class="hint"><strong>Draft.</strong> The operator details are not set yet (${missingLegal(legal).join(', ')}). This text is not final.</p>` : '');
+
+const FOOT = '<a href="/terms">Terms of service</a> · <a href="/privacy">Privacy policy</a> · <a href="/about">About</a>';
+
+/** What daysofme is (#77, #116): the application home page the Google consent screen asks for. Public, no scripts. */
 export function aboutPage(): string {
   return layout(
     'About',
     `<h1>About daysofme</h1>
-<p class="lead">Personal apps for one owner</p>
+<p class="lead">Small apps for everyday records</p>
 <div class="doc">
-<p>daysofme is a small set of personal apps, such as a study log, a workout memo and a money ledger. They are built and used by one person, the owner. They are not offered to the public, and nobody else can create an account.</p>
+<p>daysofme is a set of small apps for keeping your own records: a study log, a workout memo, a money ledger, a diary, a routine planner and more. Each app keeps your data for you and nobody else.</p>
 <h2>Sign-in</h2>
-<p>All the apps share one sign-in at auth.daysofme.com. The owner signs in with a Google or GitHub account. Only the owner's email address is allowed, and a signed-out visitor sees the sign-in page and nothing else.</p>
+<p>All the apps share one sign-in at auth.daysofme.com. You sign up with a Google or GitHub account (or add a passkey later) and accept the <a href="/terms">terms of service</a> and the <a href="/privacy">privacy policy</a>. Signing in once signs you in to every app you may use. Some apps are not open to other accounts yet and show a "private" page instead.</p>
 <h2>Google features</h2>
-<p>Google is used for sign-in. The study log app can also copy its study schedule and review dates to a separate calendar named "Study log", which it creates in the owner's Google account. See the <a href="/privacy">privacy policy</a> for exactly what is used.</p>
+<p>Google is used for sign-in. The study log app can also copy its study schedule and review dates to a separate calendar named "Study log", which it creates in your Google account. See the <a href="/privacy">privacy policy</a> for exactly what is used.</p>
 </div>`,
-    '<a href="/privacy">Privacy policy</a>',
+    FOOT,
     '',
     [],
     true,
   );
 }
 
-/** The privacy policy (#77): what Google data is used, where it is kept, and how to revoke it. Public, no scripts. */
-export function privacyPage(): string {
+/** The terms of service (#116): a draft for the operator to review. Public, no scripts. */
+export function termsPage(legal: LegalInfo, version: string): string {
+  return layout(
+    'Terms of service',
+    `<h1>Terms of service</h1>
+<p class="lead">Version ${escape(version)}</p>
+${draftNotice(legal)}
+<div class="doc">
+<p>These terms are between you and ${value(legal.operator)} (the operator) and cover daysofme and its apps.</p>
+<h2>Your account</h2>
+<ul>
+<li>You sign up with a Google or GitHub account, and keep it and any passkey under your control. You are responsible for what happens under your account.</li>
+<li>One person, one account. Give true information, and tell the operator at once if you think someone else has your account.</li>
+</ul>
+<h2>What you may do</h2>
+<ul>
+<li>Use the apps for your own records. Do not try to break, overload or scan the service, reach another person's data, or use it to break the law or harm others.</li>
+<li>The service limits how many requests an account can make and how many accounts can be created, to keep it available for everyone.</li>
+</ul>
+<h2>Your data</h2>
+<p>Your data stays yours. The operator uses it only to run the apps for you, as the <a href="/privacy">privacy policy</a> says. You can download your account data and delete your account at any time from your account page.</p>
+<h2>AI features</h2>
+<p>Some apps can use an AI service. Answers can be wrong; check them before you rely on them. What you send to an AI feature goes to the AI provider as the privacy policy says.</p>
+<h2>Availability and changes</h2>
+<p>The apps are offered as they are, with no promise that they are always available or free of errors, and the operator is not liable for loss that the law allows to be excluded. Features and these terms can change; a new version of the terms asks for your consent again.</p>
+<h2>Suspension and ending</h2>
+<p>The operator can suspend an account that breaks these terms or puts the service at risk. You can leave at any time by deleting your account; deleting removes your data in every app.</p>
+<h2>Payments</h2>
+<p>Prices, billing, cancellation and refunds will be written here before any paid plan or payment is offered.</p>
+<h2>Contact and law</h2>
+<p>Contact: ${value(legal.contactEmail)}. These terms follow the law of the Republic of Korea.</p>
+</div>`,
+    FOOT,
+    '',
+    [],
+    true,
+  );
+}
+
+/** The privacy policy (#116): what is collected, why, how long, who processes it, transfers abroad. Public, no scripts. */
+export function privacyPage(legal: LegalInfo, version: string): string {
   return layout(
     'Privacy policy',
     `<h1>Privacy policy</h1>
-<p class="lead">How daysofme uses your Google data</p>
+<p class="lead">Version ${escape(version)}</p>
+${draftNotice(legal)}
 <div class="doc">
-<p>daysofme is a set of personal apps used by its owner alone (see <a href="/about">About</a>). This page says what data the apps use, including data from Google.</p>
-<h2>Sign-in data</h2>
-<p>When you sign in with Google or GitHub, the apps receive your account's profile name and email address. They are used only to check that the email is the owner's and to show who is signed in. Sign-in sessions are kept in the sign-in service's database until they expire or you sign out.</p>
-<h2>Google Calendar data (study log)</h2>
+<p>This policy says what personal information daysofme collects, why, how long it is kept, who handles it and what rights you have, under the Personal Information Protection Act of Korea.</p>
+<h2>Who is responsible</h2>
+<p>Operator: ${value(legal.operator)}. Privacy officer: ${value(legal.officerName)}. Contact: ${value(legal.contactEmail)}.</p>
+<h2>What is collected and why</h2>
+<ul>
+<li><strong>Sign-in data</strong> (needed to sign you in): name, email address and profile image from Google or GitHub, the provider's account id, and the profile you set (name, time zone, language).</li>
+<li><strong>Security records</strong> (needed to protect your account and the service): IP address, device (browser and system), sign-in times, active sessions, and security events such as a new device or a suspension.</li>
+<li><strong>Consent records</strong> (needed by law): which terms and policy version you accepted, when, and from which IP address.</li>
+<li><strong>The data you enter in each app</strong> (needed to provide the app): for example study records, workouts, diet, sleep, health notes, diary entries, certificates, routines, money and asset records. Only you can see yours.</li>
+<li><strong>AI requests</strong> (only when you use an AI feature): the text you send and the data the feature reads for you.</li>
+</ul>
+<h2>Sensitive information</h2>
+<p>Health and body data (workouts, diet, sleep, health notes) is sensitive information. Apps that keep it work only if you give a separate consent on the consent page, and you can withdraw it there at any time; the app then stops answering.</p>
+<h2>How long it is kept</h2>
+<ul>
+<li>Your account and app data: until you delete your account, or the purpose ends.</li>
+<li>Sessions: up to 30 days after sign-in. Security records: 12 months. Consent records: as long as the account exists.</li>
+<li>When you delete your account, your data is removed from every app. Backups made before then expire on their normal schedule and are not used for anything else.</li>
+</ul>
+<h2>Who handles it, and transfers abroad</h2>
+<ul>
+<li><strong>Hosting</strong>: Amazon Web Services (the server and backups). The data is stored in the Seoul region.</li>
+<li><strong>Sign-in providers</strong>: Google and GitHub (United States and elsewhere) tell the service who you are when you sign in; they receive the fact of the sign-in.</li>
+<li><strong>AI</strong>: when you use an AI feature, the text and data it needs are sent to Anthropic (the Claude API, United States). They are used to answer you. This transfer happens only for the AI feature you use; if you do not want it, do not use AI features.</li>
+<li>Nothing is sold, shared for advertising, or used to train AI models.</li>
+</ul>
+<h2>Your rights</h2>
+<ul>
+<li><strong>Read and correct</strong>: your account page shows your information and lets you edit your profile.</li>
+<li><strong>Download</strong>: <a href="/account/export">download your account data</a> (JSON). Each app will add its own export.</li>
+<li><strong>Delete</strong>: delete your account from your account page; every app removes your data.</li>
+<li><strong>Withdraw consent</strong>: on the <a href="/consent">consent page</a>. Withdrawing the terms means leaving the service.</li>
+<li>You can also ask the privacy officer above, and complain to the Personal Information Protection Commission.</li>
+</ul>
+<h2>Safeguards</h2>
+<p>Connections use HTTPS, sign-in uses secure cookies and only verified providers, access to the servers is limited to the operator, and security events are recorded and checked. If personal information is leaked, the people affected are told without delay (within 72 hours), and the regulator is told where the law requires it.</p>
+<h2>Cookies</h2>
+<p>One cookie keeps you signed in on every daysofme app. There are no advertising or tracking cookies.</p>
+<h2>Google data (study log)</h2>
 <p>If you choose "Connect Google Calendar" in the study log's Settings, the app asks for one permission: the Google Calendar scope <code>calendar.app.created</code>. It lets the app create its own calendar, named "Study log", and add, change and delete events on that calendar. It cannot see or change your other calendars or their events.</p>
 <ul>
 <li>What is sent to Google: event titles and dates for planned study days and review due dates, such as the schedule title, the review round, and the textbook or chapter name. Notes, memos and exercise text are never sent.</li>
 <li>What is read from Google: only the answers to the app's own requests, such as the calendar's ID. Changes you make in Google Calendar are not read back.</li>
-<li>What is stored: the long-term access token (refresh token) Google gives the app. It is stored encrypted in the study log's database, and it is never written to logs.</li>
+<li>What is stored: the long-term access token (refresh token) Google gives the app, encrypted in the study log's database and never written to logs.</li>
+<li>Sharing: your Google data is not shared with anyone, sold, or used for advertising or for training AI models. The app uses it only for the features above.</li>
+<li>To revoke access: choose "Disconnect" under Google Calendar in the study log's Settings, or remove daysofme under "Third-party apps and services" in your Google account (myaccount.google.com/permissions). The "Study log" calendar stays in your Google account, and you can delete it there.</li>
 </ul>
-<h2>Sharing and selling</h2>
-<p>Your data is not shared with anyone, sold, or used for advertising or for training AI models. The apps use your Google data only to provide the features above. They do not use it for anything else.</p>
-<h2>How to revoke access</h2>
-<ul>
-<li>In the study log, open Settings and choose "Disconnect" under Google Calendar. The app forgets the token and revokes the access. The "Study log" calendar stays in your Google account, and you can delete it there.</li>
-<li>Or remove daysofme under "Third-party apps and services" in your Google account's security settings (myaccount.google.com/permissions). The app then can no longer reach your calendar.</li>
-<li>To stop signing in with Google, sign in to auth.daysofme.com/account and unlink Google (GitHub stays linked).</li>
-</ul>
-<h2>Keeping and deleting data</h2>
-<p>Calendar sync data is deleted when you disconnect. Study records belong to the owner and stay on the owner's own server until the owner deletes them.</p>
 <h2>Changes</h2>
-<p>If the way data is used changes, this page is updated before the change takes effect.</p>
+<p>If this policy changes, its version changes before the change takes effect, and you are asked to accept it again.</p>
 </div>`,
-    '<a href="/about">About daysofme</a>',
+    FOOT,
     '',
     [],
     true,
