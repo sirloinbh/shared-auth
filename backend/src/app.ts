@@ -9,6 +9,7 @@ import type { Auth } from './auth.js';
 import { describeDevice } from './devices.js';
 import { aboutPage, accountPage, consentPage, FORM_SCRIPT, PASSKEY_SCRIPT, privacyPage, termsPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
 import { checkProfile } from './profile.js';
+import type { EmitSecurityEvent } from './security-events.js';
 import { internalRouter } from './suspension.js';
 import { requestLog } from './request-log.js';
 import { renewSessionCookie } from './session-cookie.js';
@@ -35,9 +36,9 @@ export const CONTENT_SECURITY_POLICY = [
 // The browser half of the passkey flow (#54), served from the installed package instead of a CDN.
 const WEBAUTHN_JS = readFileSync(join(dirname(createRequire(import.meta.url).resolve('@simplewebauthn/browser')), '..', 'dist', 'bundle', 'index.umd.min.js'), 'utf8');
 
-export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined };
+export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined };
 
-export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken }: AppOptions) {
+export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -61,7 +62,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   app.use(requestLog);
 
   // Suspend and restore, for shared-security only (#106): private network and a service token.
-  app.use('/internal', internalRouter(auth, internalToken));
+  app.use('/internal', internalRouter(auth, internalToken, undefined, securityEvent));
 
   // An app's session check names the app in X-Sirloinbh-App (@sirloinbh/auth-client). Before Better Auth answers it,
   // the gate refuses (403) a signed-in user the app must not serve: a non-owner for an owner-only app (#101), a user
@@ -176,6 +177,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
       for (const row of open.filter((r) => !r.withdrawnAt)) await ctx.adapter.update({ model: 'consent', where: [{ field: 'id', value: row.id }], update: { withdrawnAt: new Date() } });
     }
     await ctx.internalAdapter.updateUser(user.id, { consentVersion, sensitiveConsent: sensitive ? consentVersion : null });
+    securityEvent?.({ type: user.sensitiveConsent && !sensitive ? 'consent.withdrawn' : 'consent.accepted', userId: user.id, ip, userAgent: req.get('user-agent') ?? null, details: { version: consentVersion, sensitive } });
     res.json({ status: true });
   });
 

@@ -64,13 +64,14 @@ export function alertText(event: SignInEvent, newIp: boolean, newDevice: boolean
  * sends one alert when send is set (null: the alert is off, and sign-ins are only remembered).
  * The sign-in itself never waits for, or fails with, the alert.
  */
-export function newDeviceWatcher({ store, send, onError }: { store: SeenStore; send: AlertSender | null; onError: (err: unknown) => void }) {
+export function newDeviceWatcher({ store, send, onError, onNew }: { store: SeenStore; send: AlertSender | null; onError: (err: unknown) => void; onNew?: (event: SignInEvent, what: { newIp: boolean; newDevice: boolean }) => void }) {
   return async (event: SignInEvent): Promise<void> => {
     if (event.outcome !== 'success' || !event.userId) return;
     try {
       const device = deviceOf(event.userAgent);
       const newIp = event.ip ? await store.remember(event.userId, 'ip', hash('ip', event.ip)) : false;
       const newDevice = device ? await store.remember(event.userId, 'device', hash('device', device)) : false;
+      if (newIp || newDevice) onNew?.(event, { newIp, newDevice });
       if (send && (newIp || newDevice)) await send(alertText(event, newIp, newDevice));
     } catch (err) {
       onError(err);

@@ -132,6 +132,26 @@ Set by `AUTH_MODE` (SSM `/sirloinbh/shared-auth/auth-mode`; empty means `owner-o
 - **Plan and consent version**: the session also carries `user.plan` (`free` until shared-billing sets it) and `user.consentVersion` (empty until the consent gate records one). Like `role`, they are set only by the server; a request to `update-user` cannot change them.
 - **Delete my account**: a signed-in user with the `user` role can delete their account (`POST /api/auth/delete-user`, from a session younger than a day). The owner role is refused. After the deletion shared-auth posts `{"event":"user.deleted","userId","at"}` to each address in `APP_EVENT_URLS` (private Docker addresses, comma-separated) with `Authorization: Bearer <APP_EVENT_SECRET>`, and writes one `user_deleted` log line (a failing app is listed by host and status, never blocks the deletion). Each app must delete that user's data when it receives the event.
 
+## Security events
+
+shared-auth sends security events to shared-security (#112, ADR-0033 section 3, `backend/src/security-events.ts`): `POST http://shared-security-api:3118/events` with the `shared-auth` token (sirloinbh/shared-security `docs/sending-events.md`). Facts only: no token, cookie, query string or email.
+
+| Type | When |
+|---|---|
+| `sign_in.success`, `sign_in.failed` (`reason`: `not_allowed`, `second_user`, `suspended`) | Every sign-in outcome (the same one as the `sign_in` log line) |
+| `sign_in.new_device` | A success from an IP or device not seen before |
+| `sign_up` | A new user (`provider`, `role`) |
+| `provider.linked`, `provider.unlinked` | An account row is created or deleted (a sign-up also links its first provider) |
+| `passkey.added`, `passkey.removed` | The passkey endpoints succeed |
+| `session.revoked`, `session.revoked_all`, `session.revoked_others`, `session.signed_out` | The matching endpoints succeed |
+| `account.suspended`, `account.restored` | The internal API (#106) |
+| `consent.accepted`, `consent.withdrawn` | `POST /account/consent` (#103) |
+| `account.deleted` | A user deleted their account |
+
+- Off until `SECURITY_EVENTS_TOKEN` is set (SSM `/sirloinbh/shared-auth/security-events-token`, the same value as the `shared-auth` entry of shared-security's `INTAKE_TOKENS`). `SECURITY_EVENTS_URL` defaults to `http://shared-security-api:3118/events`. The start log says `security events: on` or `off`.
+- Sending never delays or fails a request: events wait in a queue of 100, go out one at a time with a 2 second timeout, a failure writes one `security_event_failed` line, and a full queue drops the new event (`security_event_dropped` with the count).
+- **To switch on**, once shared-security is deployed: add the token to SSM and put this container on its Docker network (`shared-security: { name: shared-security, external: true }` under `networks`, and the service joins it, as with `shared-auth` for the apps). `compose.yaml` does not do this yet, because an external network that does not exist stops `docker compose up`.
+
 ## Registry values
 
 Slot 10 in `sirloinbh/project-standards` `registry/projects.json` (`sharedServices`): web `8110` (published on `127.0.0.1`, forwarded by the server proxy), API `3110` inside the container, DB `15410` (local only).
