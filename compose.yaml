@@ -42,6 +42,8 @@ services:
       ALLOWED_EMAILS: ${ALLOWED_EMAILS:?set ALLOWED_EMAILS}
       # Sign-up mode (#97): owner-only unless set to open. user.deleted goes to APP_EVENT_URLS with the secret as a Bearer token.
       AUTH_MODE: ${AUTH_MODE:-owner-only}
+      SIGNUP_LIMIT_PER_IP_HOUR: ${SIGNUP_LIMIT_PER_IP_HOUR:-}
+      SIGNUP_LIMIT_PER_DAY: ${SIGNUP_LIMIT_PER_DAY:-}
       APP_EVENT_URLS: ${APP_EVENT_URLS:-}
       APP_EVENT_SECRET: ${APP_EVENT_SECRET:-}
       INTERNAL_API_TOKEN: ${INTERNAL_API_TOKEN:-}

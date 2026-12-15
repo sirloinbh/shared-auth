@@ -46,6 +46,7 @@ export function newUserProblem(email: string | null | undefined, allowed: string
 export const REFUSALS = {
   not_allowed: 'This account is not allowed to sign in.',
   second_user: 'Sign in with the account you used first, then link this one on the account page.',
+  signup_limited: 'Too many new accounts were created just now. Try again in a while.',
   suspended: 'This account is suspended. Contact the owner if you think this is a mistake.',
 } as const;
 

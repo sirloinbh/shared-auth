@@ -1,5 +1,6 @@
 import type { AuthConfig } from './auth.js';
 import { parseAllowedEmails, parseAuthMode } from './rules.js';
+import { parseSignupLimits } from './signup-limit.js';
 
 const required = (env: NodeJS.ProcessEnv, key: string): string => {
   const value = env[key];
@@ -17,6 +18,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig & {
     secret: required(env, 'BETTER_AUTH_SECRET'),
     allowedEmails,
     mode: parseAuthMode(env.AUTH_MODE),
+    signupLimits: parseSignupLimits(env),
     appEventUrls: (env.APP_EVENT_URLS ?? '').split(',').map((u) => u.trim()).filter(Boolean),
     appEventSecret: env.APP_EVENT_SECRET ?? '',
     internalToken: env.INTERNAL_API_TOKEN || undefined,
