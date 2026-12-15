@@ -3,6 +3,7 @@
 import { passkey } from '@better-auth/passkey';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getIP, isAPIError } from 'better-auth/api';
+import { createSignupLimiter, type SignupLimits } from './signup-limit.js';
 import type { EmitSecurityEvent } from './security-events.js';
 import { notifyUserDeleted } from './app-events.js';
 import { consentTable } from './consent.js';
@@ -25,6 +26,8 @@ export type AuthConfig = {
   internalToken?: string | undefined;
   /** Where security events go (#112); omitted means none are sent. */
   securityEvent?: EmitSecurityEvent | undefined;
+  /** New sign-ups per IP per hour and per day in open mode (#114); omitted means no limit. */
+  signupLimits?: SignupLimits | undefined;
   github: { clientId: string; clientSecret: string };
   google: { clientId: string; clientSecret: string };
   /** Secure cookies and the parent-domain cookie are for the real HTTPS address only. */
@@ -129,6 +132,7 @@ export function authOptions(
     const headers = ctx?.headers ?? ctx?.request?.headers;
     return { ip: headers ? getIP(headers, options) : null, userAgent: headers?.get('user-agent') ?? null, ...requestIdOf(headers) };
   };
+  const signups = config.signupLimits ? createSignupLimiter(config.signupLimits) : null;
   const emit = (type: string, ctx: HookContext, fields: { userId?: string; details?: Record<string, unknown> } = {}) => config.securityEvent?.({ type, ...fields, ...pick(client(ctx)) });
   const options: BetterAuthOptions = {
     appName: 'daysofme sign-in',
@@ -182,6 +186,15 @@ export function authOptions(
             emit('sign_up', ctx, { userId: user.id, details: { provider: providerOf(ctx), role: (user as { role?: string }).role ?? 'user' } });
           },
           before: async (user, ctx) => {
+            // Open sign-up is limited per IP and per day; the owner is never refused (#114).
+            if (config.mode === 'open' && signups && roleFor(user.email, config.allowedEmails) !== 'owner') {
+              const limit = signups.take(client(ctx).ip);
+              if (limit) {
+                signInLog({ outcome: 'refused_signup_limited', provider: providerOf(ctx), email: maskEmail(user.email), ...client(ctx) });
+                emit('sign_up.refused', ctx, { details: { limit, provider: providerOf(ctx) } });
+                throw refused('signup_limited');
+              }
+            }
             const role = roleFor(user.email, config.allowedEmails);
             const problem = newUserProblem(user.email, config.allowedEmails, config.mode === 'open' ? 0 : await countUsers(), config.mode);
             if (!problem) return { data: { ...user, role } };
