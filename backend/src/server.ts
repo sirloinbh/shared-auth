@@ -20,7 +20,7 @@ const auth = createAuth(config, pool, countUsers, (event) => {
   consoleSignInLog(event);
   void watchDevices(event);
 });
-const app = createApp(auth, { baseURL: config.baseURL, rootDomain: config.rootDomain, ping: async () => void (await pool.query('select 1')) });
+const app = createApp(auth, { baseURL: config.baseURL, rootDomain: config.rootDomain, internalToken: config.internalToken, ping: async () => void (await pool.query('select 1')) });
 
 console.log(`sign-up mode: ${config.mode}`);
 const changedRoles = await syncRoles(auth, config.allowedEmails);

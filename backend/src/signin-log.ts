@@ -1,7 +1,7 @@
 // One JSON line per sign-in outcome (#33), in the request log shape of project-standards docs/logging.md:
 // time, level, event, then the fields below. Never a token, a cookie, or a refused account's full email.
 
-export type SignInOutcome = 'success' | 'refused_not_allowed' | 'refused_second_user';
+export type SignInOutcome = 'success' | 'refused_not_allowed' | 'refused_second_user' | 'refused_suspended';
 
 export type SignInEvent = {
   outcome: SignInOutcome;

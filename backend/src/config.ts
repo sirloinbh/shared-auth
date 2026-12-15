@@ -19,6 +19,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig & {
     mode: parseAuthMode(env.AUTH_MODE),
     appEventUrls: (env.APP_EVENT_URLS ?? '').split(',').map((u) => u.trim()).filter(Boolean),
     appEventSecret: env.APP_EVENT_SECRET ?? '',
+    internalToken: env.INTERNAL_API_TOKEN || undefined,
     github: { clientId: required(env, 'GITHUB_CLIENT_ID'), clientSecret: required(env, 'GITHUB_CLIENT_SECRET') },
     google: { clientId: required(env, 'GOOGLE_CLIENT_ID'), clientSecret: required(env, 'GOOGLE_CLIENT_SECRET') },
     production: env.NODE_ENV === 'production',

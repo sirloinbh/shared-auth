@@ -20,6 +20,8 @@ export type AuthConfig = {
   /** Where `user.deleted` is posted (private app addresses) and the shared secret. */
   appEventUrls?: string[];
   appEventSecret?: string;
+  /** Service token of the internal API (suspend and restore); unset turns the API off. */
+  internalToken?: string | undefined;
   github: { clientId: string; clientSecret: string };
   google: { clientId: string; clientSecret: string };
   /** Secure cookies and the parent-domain cookie are for the real HTTPS address only. */
@@ -83,6 +85,9 @@ const refused = (reason: RefusalReason) => new APIError('FORBIDDEN', { code: rea
 /** Looks up a user's email by user id; null when the user does not exist. */
 export type FindUserEmail = (userId: string) => Promise<string | null>;
 
+/** True when the user is suspended (#106). */
+export type IsSuspended = (userId: string) => Promise<boolean>;
+
 /** The endpoint context Better Auth passes to a database hook; null outside a request. */
 type HookContext = { path?: string; params?: Record<string, string | undefined>; headers?: Headers; request?: Request } | null | undefined;
 
@@ -101,6 +106,7 @@ export function authOptions(
   countUsers: () => Promise<number>,
   findUserEmail: FindUserEmail,
   signInLog: SignInLog = consoleSignInLog,
+  isSuspended: IsSuspended = async () => false,
 ): BetterAuthOptions {
   // Read the client address the way Better Auth does for the session row, so every line agrees.
   const client = (ctx: HookContext) => {
@@ -128,6 +134,9 @@ export function authOptions(
         consentVersion: { type: 'string', required: false, input: false },
         // The version of the separate sensitive-data consent (health and body data), empty when not given or withdrawn.
         sensitiveConsent: { type: 'string', required: false, input: false },
+        // A suspension (#106): set only through the internal API. Sessions are deleted and new ones refused until restored.
+        suspendedAt: { type: 'date', required: false, input: false },
+        suspendedReason: { type: 'string', required: false, input: false },
       },
       // A user may delete their own account; the owner may not, so the owner cannot lose the sign-in by a click.
       deleteUser: {
@@ -162,6 +171,10 @@ export function authOptions(
         create: {
           // In owner-only mode ALLOWED_EMAILS is checked again at every sign-in, so removing an email locks that user out.
           before: async (session, ctx) => {
+            if (await isSuspended(session.userId)) {
+              signInLog({ outcome: 'refused_suspended', provider: providerOf(ctx), userId: session.userId, ...client(ctx) });
+              throw refused('suspended');
+            }
             if (config.mode === 'open') return;
             if (!isAllowedEmail(await findUserEmail(session.userId), config.allowedEmails)) {
               signInLog({ outcome: 'refused_not_allowed', provider: providerOf(ctx), userId: session.userId, ...client(ctx) });
@@ -214,7 +227,8 @@ export function createAuth(
   signInLog: SignInLog = consoleSignInLog,
 ) {
   const findUserEmail: FindUserEmail = async (userId) => (await (await auth.$context).internalAdapter.findUserById(userId))?.email ?? null;
-  const auth = betterAuth(authOptions(config, database, countUsers, findUserEmail, signInLog));
+  const isSuspended: IsSuspended = async (userId) => !!((await (await auth.$context).internalAdapter.findUserById(userId)) as { suspendedAt?: unknown } | null)?.suspendedAt;
+  const auth = betterAuth(authOptions(config, database, countUsers, findUserEmail, signInLog, isSuspended));
   return auth;
 }
 
