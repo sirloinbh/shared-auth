@@ -13,6 +13,7 @@ import type { EmitSecurityEvent } from './security-events.js';
 import type { LegalInfo } from './legal.js';
 import { internalRouter } from './suspension.js';
 import type { AiUsageReader } from './ai-usage.js';
+import type { AppSummariesReader } from './app-summaries.js';
 import { requestLog } from './request-log.js';
 import { renewSessionCookie } from './session-cookie.js';
 import { linkErrorMessage, refusalMessage, safeReturnTo } from './rules.js';
@@ -38,9 +39,9 @@ export const CONTENT_SECURITY_POLICY = [
 // The browser half of the passkey flow (#54), served from the installed package instead of a CDN.
 const WEBAUTHN_JS = readFileSync(join(dirname(createRequire(import.meta.url).resolve('@simplewebauthn/browser')), '..', 'dist', 'bundle', 'index.umd.min.js'), 'utf8');
 
-export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined };
+export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined };
 
-export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, legal = { operator: null, officerName: null, contactEmail: null }, aiUsage }: AppOptions) {
+export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -124,11 +125,11 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const { freshAge } = (await auth.$context).sessionConfig;
     const canUnlink = freshAge === 0 || Date.now() - new Date(current.session.createdAt).getTime() < freshAge * 1000;
     const passkeys = await (await auth.$context).adapter.findMany<PasskeyRow>({ model: 'passkey', where: [{ field: 'userId', value: current.user.id }] });
-    const usage = aiUsage ? await aiUsage(req.headers.cookie) : undefined;
+    const [usage, appUsage] = await Promise.all([aiUsage ? aiUsage(req.headers.cookie) : undefined, appSummaries ? appSummaries(current.user.id) : undefined]);
     res.type('html').send(
       accountPage(
         { name: current.user.name ?? null, email: current.user.email, ...(({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }) => ({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }))(current.user as { role?: string; plan?: string; consentVersion?: string; sensitiveConsent?: string; timeZone?: string; locale?: string }) },
-        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage },
+        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage, appUsage, rootDomain },
       ),
     );
   });

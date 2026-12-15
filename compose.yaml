@@ -53,6 +53,7 @@ services:
       SECURITY_EVENTS_URL: ${SECURITY_EVENTS_URL:-}
       SECURITY_EVENTS_TOKEN: ${SECURITY_EVENTS_TOKEN:-}
       AI_USAGE_URL: ${AI_USAGE_URL:-}
+      ME_SUMMARY_APPS: ${ME_SUMMARY_APPS:-}
       GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:?set GITHUB_CLIENT_ID}
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:?set GITHUB_CLIENT_SECRET}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:?set GOOGLE_CLIENT_ID}
@@ -68,9 +69,14 @@ services:
       default: {}
       # App APIs check sessions at http://shared-auth-api:3110 on this network (@sirloinbh/auth-client).
       shared-auth: { aliases: [shared-auth-api] }
+      # The account page asks each app's /internal/users/:id/summary at http://<app>-api:<api port> (#1601); apps and shared-ai join this network.
+      shared-ai: {}
 networks:
   shared-auth:
     name: shared-auth
+  # Created by shared-ai's deploy (or an app's) when missing; shared-auth only joins it.
+  shared-ai:
+    external: true
 # The backend Dockerfile reads the GitHub Packages token as a BuildKit secret, so it never lands in an image layer.
 secrets:
   npm_token:
