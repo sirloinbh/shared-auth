@@ -122,7 +122,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const passkeys = await (await auth.$context).adapter.findMany<PasskeyRow>({ model: 'passkey', where: [{ field: 'userId', value: current.user.id }] });
     res.type('html').send(
       accountPage(
-        { name: current.user.name ?? null, email: current.user.email },
+        { name: current.user.name ?? null, email: current.user.email, ...(({ role, plan, consentVersion, sensitiveConsent }) => ({ role, plan, consentVersion, sensitiveConsent }))(current.user as { role?: string; plan?: string; consentVersion?: string; sensitiveConsent?: string }) },
         { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)) },
       ),
     );

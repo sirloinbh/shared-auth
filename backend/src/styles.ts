@@ -89,6 +89,14 @@ export const STYLES = `
   button.link:hover { background: none; }
   button:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
   button:disabled { opacity: 0.5; cursor: default; }
+  .tabs { display: flex; gap: 0.5rem; overflow-x: auto; padding-bottom: 0.25rem; font-size: 0.875rem; }
+  .tabs a { flex: none; padding: 0.375rem 0.75rem; border: 1px solid var(--border); border-radius: calc(var(--radius) - 2px); text-decoration: none; }
+  .tabs a:hover { background: var(--accent); color: var(--accent-foreground); }
+  .tabs a:focus-visible { outline: 3px solid var(--ring); outline-offset: 2px; }
+  .part { display: grid; gap: 1rem; scroll-margin-top: 1rem; }
+  .part + .part { padding-top: 0.5rem; border-top: 1px solid var(--border); }
+  button.danger { border-color: var(--destructive); color: var(--destructive); }
+  button.danger:hover { background: var(--destructive); color: var(--primary-foreground); }
   .error { text-align: center; font-size: 0.875rem; line-height: 1.25rem; color: var(--destructive); }
   .error:empty { display: none; }
   @media (pointer: coarse) { button.small { min-height: var(--touch-target); } }
