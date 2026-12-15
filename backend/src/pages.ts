@@ -1,4 +1,6 @@
 import type { AiUsage } from './ai-usage.js';
+import type { AppUsage } from './app-summaries.js';
+import { appName } from './apps.js';
 import { type LegalInfo, missingLegal } from './legal.js';
 
 // The three pages people see: sign in, account (link the other provider, manage passkeys), sign out.
@@ -181,6 +183,9 @@ export type AccountView = {
   error?: string;
   /** This month's AI usage (#1602): undefined while shared-ai is not configured, null when it did not answer. */
   aiUsage?: AiUsage | null;
+  /** The apps that answered the summary call (#1601): undefined while it is not configured. Each links to https://<app>.<root domain>. */
+  appUsage?: AppUsage[];
+  rootDomain?: string;
 };
 
 const profileForm = (user: { name: string | null; email: string; timeZone?: string | null; locale?: string | null }) => `<form class="form" data-endpoint="/account/profile" data-done="/account#profile">
@@ -196,6 +201,20 @@ const ZONES = Intl.supportedValuesOf('timeZone');
 
 /** The signed-in user as the account center shows it. */
 export type AccountUser = { name: string | null; email: string; timeZone?: string | null; locale?: string | null; role?: string | null; plan?: string | null; consentVersion?: string | null; sensitiveConsent?: string | null };
+
+/** The "My apps" section: each app that answered, with how much it keeps and when it last changed (#1601). Numbers only, never content. */
+function appsSection(apps: AppUsage[] | undefined, rootDomain = 'daysofme.com'): string {
+  const head = '<h2>My apps</h2>';
+  if (apps === undefined) return `${head}\n${empty('The apps you use and the data each one keeps will be listed here, with export and deletion.')}`;
+  if (!apps.length) return `${head}\n${empty('No app has reported data for you yet.')}`;
+  const rows = apps
+    .map((a) => {
+      const last = a.lastActivityAt ? `last change <time datetime="${escape(a.lastActivityAt)}">${escape(a.lastActivityAt.slice(0, 10))}</time>` : 'no recent change';
+      return `<li><span class="grow"><span class="title">${escape(appName(a.app))}</span><span class="meta">${a.total.toLocaleString('en-US')} ${a.total === 1 ? 'record' : 'records'} · ${last}</span></span><a class="small" href="https://${escape(a.app)}.${escape(rootDomain)}">Open</a></li>`;
+    })
+    .join('\n');
+  return `${head}\n<ul class="list">\n${rows}\n</ul>\n${empty('Only counts and dates are shown here, never what is inside. An app that does not answer is left out.')}`;
+}
 
 const tokens = (n: number) => n.toLocaleString('en-US');
 
@@ -225,7 +244,7 @@ export const ACCOUNT_SECTIONS = [
 const section = (id: string, body: string) => `<section class="part" id="${id}">\n${body}\n</section>`;
 const empty = (text: string) => `<p class="hint">${text}</p>`;
 
-export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage }: AccountView): string {
+export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain }: AccountView): string {
   // The last provider can never be unlinked: it is the only way to sign in.
   const unlinkable = linked.length > 1;
   const rows = PROVIDERS.map((p) => {
@@ -265,7 +284,7 @@ ${passkeyList(passkeys, canUnlink)}`)}
 ${section('sessions', sessions.length ? sessionList(sessions) : '<h2>Active sessions</h2>' + empty('No other sessions.'))}
 ${section('consents', `<h2>Consents</h2>\n${consents}`)}
 ${section('data', `<h2>My data</h2>\n<p class="hint"><a href="/account/export">Download my account data</a> (JSON). Each app will add its own export. Deleting your account is at the bottom of this page.</p>`)}
-${section('apps', `<h2>My apps</h2>\n${empty('The apps you use and the data each one keeps will be listed here, with export and deletion.')}`)}
+${section('apps', appsSection(appUsage, rootDomain))}
 ${section('ai', aiSection(aiUsage))}
 ${section('plan', `<h2>Plan and payments</h2>\n<ul class="list"><li><span class="grow"><span class="title">Current plan</span></span><span class="badge">${escape(user.plan ?? 'free')}</span></li></ul>\n${empty('Payments will appear here when paid plans exist.')}`)}
 ${remove}

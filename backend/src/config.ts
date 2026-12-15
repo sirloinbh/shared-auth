@@ -1,3 +1,4 @@
+import { type AppSummaryTarget, parseSummaryApps } from './app-summaries.js';
 import type { AuthConfig } from './auth.js';
 import { parseAllowedEmails, parseAuthMode } from './rules.js';
 import { parseSignupLimits } from './signup-limit.js';
@@ -9,7 +10,7 @@ const required = (env: NodeJS.ProcessEnv, key: string): string => {
 };
 
 /** Reads the service settings from the environment. Every key is listed in .env.example. */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig & { databaseUrl: string; port: number; securityEventsUrl: string; securityEventsToken: string | undefined; aiUsageUrl: string } {
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig & { databaseUrl: string; port: number; securityEventsUrl: string; securityEventsToken: string | undefined; aiUsageUrl: string; summaryApps: Record<string, AppSummaryTarget> } {
   const allowedEmails = parseAllowedEmails(env.ALLOWED_EMAILS);
   if (!allowedEmails.length) throw new Error('ALLOWED_EMAILS is empty, so nobody could sign in');
   return {
@@ -24,6 +25,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig & {
     internalToken: env.INTERNAL_API_TOKEN || undefined,
     securityEventsUrl: env.SECURITY_EVENTS_URL || 'http://shared-security-api:3118/events',
     securityEventsToken: env.SECURITY_EVENTS_TOKEN || undefined,
+    summaryApps: parseSummaryApps(env.ME_SUMMARY_APPS),
     aiUsageUrl: env.AI_USAGE_URL || 'http://shared-ai-api:3111/api/chat/usage',
     github: { clientId: required(env, 'GITHUB_CLIENT_ID'), clientSecret: required(env, 'GITHUB_CLIENT_SECRET') },
     google: { clientId: required(env, 'GOOGLE_CLIENT_ID'), clientSecret: required(env, 'GOOGLE_CLIENT_SECRET') },

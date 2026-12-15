@@ -17,6 +17,9 @@ const APPS: Record<string, { name: string; mode: AppMode; sensitive?: true }> = 
   'job-hunt': { name: 'Job Hunt', mode: 'open' },
 };
 
+/** The display name of a registered app, or the subdomain itself for an unknown one. */
+export const appName = (app: string): string => APPS[app]?.name ?? app;
+
 /** The mode of a registered app (its `auth.mode`); an unknown name is open, as in the registry. */
 export const appMode = (app: string | undefined): AppMode => APPS[app ?? '']?.mode ?? 'open';
 
