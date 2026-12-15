@@ -3,6 +3,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import type { Auth } from './auth.js';
+import type { EmitSecurityEvent } from './security-events.js';
 
 export type SuspensionLog = (line: Record<string, unknown>) => void;
 
@@ -27,7 +28,7 @@ export const isSuspended = (user: { suspendedAt?: Date | string | null } | null 
  *   POST /internal/users/:id/suspend   { "reason": "abuse" }   → { status: true }
  *   POST /internal/users/:id/restore                          → { status: true }
  */
-export function internalRouter(auth: Auth, token: string | undefined, log: SuspensionLog = consoleLog) {
+export function internalRouter(auth: Auth, token: string | undefined, log: SuspensionLog = consoleLog, emit?: EmitSecurityEvent) {
   const router = express.Router();
   router.use((req, res, next) => {
     if (!token || req.get('x-real-ip')) return void res.status(404).json({ message: 'Not found' });
@@ -49,6 +50,7 @@ export function internalRouter(auth: Auth, token: string | undefined, log: Suspe
     await ctx.internalAdapter.updateUser(user.id, { suspendedAt: new Date(), suspendedReason: reason });
     await ctx.internalAdapter.deleteUserSessions(user.id);
     log({ event: 'account_suspended', userId: user.id, reason });
+    emit?.({ type: 'account.suspended', userId: user.id, details: { reason } });
     res.json({ status: true });
   });
 
@@ -57,6 +59,7 @@ export function internalRouter(auth: Auth, token: string | undefined, log: Suspe
     if (!user) return void res.status(404).json({ message: 'No such user' });
     await ctx.internalAdapter.updateUser(user.id, { suspendedAt: null, suspendedReason: null });
     log({ event: 'account_restored', userId: user.id });
+    emit?.({ type: 'account.restored', userId: user.id });
     res.json({ status: true });
   });
 

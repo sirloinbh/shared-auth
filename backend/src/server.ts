@@ -5,6 +5,7 @@ import { loadConfig } from './config.js';
 import { alertErrorLine, newDeviceWatcher, pgSeenStore } from './new-device.js';
 import { snsConfigFrom, snsSender } from './sns.js';
 import { closeGracefully } from './shutdown.js';
+import { createEventSender, signInSecurityEvent } from './security-events.js';
 import { consoleSignInLog } from './signin-log.js';
 
 const config = loadConfig();
@@ -15,12 +16,21 @@ const countUsers = async () => Number((await pool.query<{ n: string }>('select c
 const sns = snsConfigFrom(process.env);
 const send = sns ? snsSender(sns, `New sign-in to ${new URL(config.baseURL).host}`) : null;
 console.log(`new sign-in alert: ${send ? 'sns on' : 'off (AWS_ALERT_* keys not set)'}`);
-const watchDevices = newDeviceWatcher({ store: pgSeenStore(pool), send, onError: (err) => console.error(alertErrorLine(err)) });
-const auth = createAuth(config, pool, countUsers, (event) => {
+// Security events for shared-security (#112): off until SECURITY_EVENTS_TOKEN is set.
+const securityEvent = createEventSender({ url: config.securityEventsUrl, token: config.securityEventsToken });
+console.log(`security events: ${config.securityEventsToken ? 'on' : 'off (SECURITY_EVENTS_TOKEN not set)'}`);
+const watchDevices = newDeviceWatcher({
+  store: pgSeenStore(pool),
+  send,
+  onError: (err) => console.error(alertErrorLine(err)),
+  onNew: (event, what) => securityEvent({ type: 'sign_in.new_device', userId: event.userId, ip: event.ip, userAgent: event.userAgent, details: { provider: event.provider, newIp: what.newIp, newDevice: what.newDevice } }),
+});
+const auth = createAuth({ ...config, securityEvent }, pool, countUsers, (event) => {
   consoleSignInLog(event);
+  securityEvent(signInSecurityEvent(event));
   void watchDevices(event);
 });
-const app = createApp(auth, { baseURL: config.baseURL, rootDomain: config.rootDomain, internalToken: config.internalToken, ping: async () => void (await pool.query('select 1')) });
+const app = createApp(auth, { baseURL: config.baseURL, rootDomain: config.rootDomain, internalToken: config.internalToken, securityEvent, ping: async () => void (await pool.query('select 1')) });
 
 console.log(`sign-up mode: ${config.mode}`);
 const changedRoles = await syncRoles(auth, config.allowedEmails);

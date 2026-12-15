@@ -2,7 +2,8 @@
 // (ADR-0015 in sirloinbh/project-standards).
 import { passkey } from '@better-auth/passkey';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
-import { APIError, getIP } from 'better-auth/api';
+import { APIError, createAuthMiddleware, getIP, isAPIError } from 'better-auth/api';
+import type { EmitSecurityEvent } from './security-events.js';
 import { notifyUserDeleted } from './app-events.js';
 import { consentTable } from './consent.js';
 import { type AuthMode, isAllowedEmail, newUserProblem, REFUSALS, type RefusalReason, roleFor } from './rules.js';
@@ -22,6 +23,8 @@ export type AuthConfig = {
   appEventSecret?: string;
   /** Service token of the internal API (suspend and restore); unset turns the API off. */
   internalToken?: string | undefined;
+  /** Where security events go (#112); omitted means none are sent. */
+  securityEvent?: EmitSecurityEvent | undefined;
   github: { clientId: string; clientSecret: string };
   google: { clientId: string; clientSecret: string };
   /** Secure cookies and the parent-domain cookie are for the real HTTPS address only. */
@@ -98,6 +101,19 @@ const requestIdOf = (headers: Headers | undefined) => {
   return requestId ? { requestId } : {};
 };
 
+/** The fields of a client address that go into an event. */
+const pick = (c: { ip: string | null; userAgent: string | null }) => ({ ip: c.ip, userAgent: c.userAgent });
+
+/** Endpoint paths that report an event when they succeed. */
+const PATH_EVENTS: Record<string, string> = {
+  '/passkey/verify-registration': 'passkey.added',
+  '/passkey/delete-passkey': 'passkey.removed',
+  '/revoke-session': 'session.revoked',
+  '/revoke-sessions': 'session.revoked_all',
+  '/revoke-other-sessions': 'session.revoked_others',
+  '/sign-out': 'session.signed_out',
+};
+
 const providerOf = (ctx: HookContext) => (ctx?.path?.startsWith('/passkey/') ? 'passkey' : (ctx?.params?.id ?? 'unknown'));
 
 export function authOptions(
@@ -113,6 +129,7 @@ export function authOptions(
     const headers = ctx?.headers ?? ctx?.request?.headers;
     return { ip: headers ? getIP(headers, options) : null, userAgent: headers?.get('user-agent') ?? null, ...requestIdOf(headers) };
   };
+  const emit = (type: string, ctx: HookContext, fields: { userId?: string; details?: Record<string, unknown> } = {}) => config.securityEvent?.({ type, ...fields, ...pick(client(ctx)) });
   const options: BetterAuthOptions = {
     appName: 'daysofme sign-in',
     baseURL: config.baseURL,
@@ -149,6 +166,7 @@ export function authOptions(
         },
         afterDelete: async (user) => {
           const failures = await notifyUserDeleted({ urls: config.appEventUrls ?? [], secret: config.appEventSecret ?? '' }, user.id);
+          config.securityEvent?.({ type: 'account.deleted', userId: user.id, details: { apps: (config.appEventUrls ?? []).length, failures: failures.length } });
           console.log(JSON.stringify({ time: new Date().toISOString(), level: failures.length ? 'warn' : 'info', event: 'user_deleted', userId: user.id, apps: (config.appEventUrls ?? []).length, failures }));
         },
       },
@@ -160,6 +178,9 @@ export function authOptions(
     databaseHooks: {
       user: {
         create: {
+          after: async (user, ctx) => {
+            emit('sign_up', ctx, { userId: user.id, details: { provider: providerOf(ctx), role: (user as { role?: string }).role ?? 'user' } });
+          },
           before: async (user, ctx) => {
             const role = roleFor(user.email, config.allowedEmails);
             const problem = newUserProblem(user.email, config.allowedEmails, config.mode === 'open' ? 0 : await countUsers(), config.mode);
@@ -169,6 +190,10 @@ export function authOptions(
             throw refused(problem.reason);
           },
         },
+      },
+      account: {
+        create: { after: async (account, ctx) => void emit('provider.linked', ctx, { userId: account.userId, details: { provider: account.providerId } }) },
+        delete: { after: async (account, ctx) => void (account && emit('provider.unlinked', ctx, { userId: account.userId, details: { provider: account.providerId } })) },
       },
       session: {
         create: {
@@ -191,6 +216,15 @@ export function authOptions(
           },
         },
       },
+    },
+    // Passkey and session changes are endpoint calls, so they are reported from an after hook on the path (#112).
+    hooks: {
+      after: createAuthMiddleware(async (ctx) => {
+        if (isAPIError(ctx.context.returned)) return;
+        const userId = ctx.context.session?.user.id ?? ctx.context.newSession?.user.id;
+        const event = PATH_EVENTS[ctx.path];
+        if (event) emit(event, { path: ctx.path, headers: ctx.headers ?? ctx.request?.headers } as HookContext, { ...(userId ? { userId } : {}) });
+      }),
     },
     plugins: [
       // The consent records (#103).
