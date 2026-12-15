@@ -4,6 +4,7 @@ import { memoryAdapter } from 'better-auth/adapters/memory';
 import { appMode, returnMode } from '../src/apps.js';
 import { createApp } from '../src/app.js';
 import { type AuthConfig, createAuth } from '../src/auth.js';
+import { CONSENT_VERSION } from '../src/consent.js';
 import { BASE_URL, sessionCookie, signInWithGitHub } from './github.js';
 import { listen } from './listen.js';
 
@@ -36,6 +37,8 @@ test('an outside user gets into an open app and a 403 in an owner-only app; the 
   const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {} }));
   try {
     const guest = sessionCookie(await signInWithGitHub(base, { id: 7, email: 'guest@example.net' }, CLIENT));
+    // The guest has accepted the current terms (the consent gate has its own test).
+    await (await auth.$context).internalAdapter.updateUser((db.user![0] as { id: string }).id, { consentVersion: CONSENT_VERSION });
     const owner = sessionCookie(await signInWithGitHub(base, { id: 1, email: 'owner@example.com' }, { ...CLIENT, ip: '203.0.113.10' }));
     const check = (cookie: string, appName?: string) => fetch(`${base}/api/auth/get-session`, { headers: { cookie, ...(appName ? { 'x-sirloinbh-app': appName } : {}) } });
     assert.equal((await check(guest, 'study-log')).status, 200);

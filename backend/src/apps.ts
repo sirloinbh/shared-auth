@@ -1,10 +1,11 @@
 // The display names and modes of the daysofme apps, by subdomain. Copied from `displayName`, `service.subdomain` and
 // `auth.mode` (absent means open) in sirloinbh/project-standards registry/projects.json; add a line here when an app is added there.
 type AppMode = 'open' | 'owner-only';
-const APPS: Record<string, { name: string; mode: AppMode }> = {
-  'workout-memo': { name: 'FORM · My Workout Log', mode: 'owner-only' },
+// `sensitive` marks the apps that hold health or body data: they also need the sensitive-data consent (#103).
+const APPS: Record<string, { name: string; mode: AppMode; sensitive?: true }> = {
+  'workout-memo': { name: 'FORM · My Workout Log', mode: 'owner-only', sensitive: true },
   'study-log': { name: 'Study Log', mode: 'open' },
-  'health-log': { name: 'Diet, Sleep and Health Log', mode: 'owner-only' },
+  'health-log': { name: 'Diet, Sleep and Health Log', mode: 'owner-only', sensitive: true },
   'life-journal': { name: 'Reviews & Diary', mode: 'open' },
   'money-ledger': { name: 'Ledger, Assets, Mock Trading', mode: 'open' },
   'cert-manager': { name: 'Cert Manager', mode: 'open' },
@@ -14,6 +15,9 @@ const APPS: Record<string, { name: string; mode: AppMode }> = {
 
 /** The mode of a registered app (its `auth.mode`); an unknown name is open, as in the registry. */
 export const appMode = (app: string | undefined): AppMode => APPS[app ?? '']?.mode ?? 'open';
+
+/** True for an app that needs the sensitive-data consent. */
+export const appSensitive = (app: string | undefined): boolean => APPS[app ?? '']?.sensitive === true;
 
 /** The mode of the app a return address belongs to; the address must be HTTPS under a registered app subdomain. */
 export function returnMode(returnTo: string): AppMode {
