@@ -73,6 +73,18 @@ export const FORM_SCRIPT = `for (const f of document.querySelectorAll('form[data
     else { if (submit) submit.disabled = false; document.querySelector('#error').textContent = data.message || 'Something went wrong. Try again.'; }
   });
 }
+// A file input with data-upload sends the chosen file as the raw body (the profile image, #1649).
+for (const input of document.querySelectorAll('input[type=file][data-upload]')) {
+  input.addEventListener('change', async () => {
+    const file = input.files[0];
+    if (!file) return;
+    input.disabled = true;
+    const r = await fetch(input.dataset.upload, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file });
+    const data = await r.json().catch(() => ({}));
+    if (r.ok) location.assign(input.dataset.done || location.pathname);
+    else { input.disabled = false; input.value = ''; document.querySelector('#error').textContent = data.message || 'Something went wrong. Try again.'; }
+  });
+}
 `;
 
 // Passkey buttons (#54): fetch the WebAuthn options, let the browser create or use the passkey
@@ -195,7 +207,10 @@ const profileForm = (user: { name: string | null; email: string; timeZone?: stri
 <label>Language<input name="locale" value="${escape(user.locale ?? 'ko')}" maxlength="35" required /></label>
 <button type="submit" class="small">Save profile</button>
 </form>
-<p class="hint">Apps use these for names, dates and times. Your image comes from GitHub or Google.</p>`;
+<p class="hint">Apps use these for names, dates and times.</p>
+<label class="file">Profile image (PNG or JPEG, up to 1 MB)<input type="file" accept="image/png,image/jpeg" data-upload="/account/avatar" data-done="/account#profile" /></label>
+${button('/account/profile', { removeImage: true }, 'Remove image', { done: '/account#profile', kind: 'small' })}
+<p class="hint">Without an upload, your image comes from GitHub or Google.</p>`;
 
 const ZONES = Intl.supportedValuesOf('timeZone');
 
@@ -417,7 +432,7 @@ ${draftNotice(legal)}
 <p>Operator: ${value(legal.operator)}. Privacy officer: ${value(legal.officerName)}. Contact: ${value(legal.contactEmail)}.</p>
 <h2>What is collected and why</h2>
 <ul>
-<li><strong>Sign-in data</strong> (needed to sign you in): name, email address and profile image from Google or GitHub, the provider's account id, and the profile you set (name, time zone, language).</li>
+<li><strong>Sign-in data</strong> (needed to sign you in): name, email address and profile image from Google or GitHub, the provider's account id, and the profile you set (name, time zone, language, and a profile image if you upload one; the file is stored here and served at a public address so your apps can show it, and it is deleted when you remove it or delete your account).</li>
 <li><strong>Security records</strong> (needed to protect your account and the service): IP address, device (browser and system), sign-in times, active sessions, and security events such as a new device or a suspension.</li>
 <li><strong>Consent records</strong> (needed by law): which terms and policy version you accepted, when, and from which IP address.</li>
 <li><strong>The data you enter in each app</strong> (needed to provide the app): for example study records, workouts, diet, sleep, health notes, diary entries, certificates, routines, money and asset records. Only you can see yours.</li>
