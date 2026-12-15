@@ -227,6 +227,9 @@ test('every response carries the strict Content-Security-Policy, and the assets 
       const r = await fetch(`${base}${path}`, { redirect: 'manual' });
       assert.equal(r.headers.get('content-security-policy'), CONTENT_SECURITY_POLICY, path);
     }
+    const missing = await fetch(`${base}/robots.txt`);
+    assert.equal(missing.status, 404);
+    assert.equal(missing.headers.get('content-security-policy'), CONTENT_SECURITY_POLICY, 'the 404 page keeps the policy (#104)');
     const css = await fetch(`${base}/assets/pages.css`);
     assert.match(css.headers.get('content-type') ?? '', /^text\/css/);
     assert.equal(css.headers.get('cache-control'), 'no-cache');
