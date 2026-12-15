@@ -44,6 +44,7 @@ ${scripts.map((src) => `<script src="${src}"></script>`).join('\n')}
 // /assets/pages.js: posts JSON to the button's endpoint and follows the provider URL it returns.
 export const SCRIPT = `for (const b of document.querySelectorAll('button[data-endpoint]')) {
   b.addEventListener('click', async () => {
+    if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
     b.disabled = true;
     const body = JSON.parse(b.dataset.body);
     const r = await fetch(b.dataset.endpoint, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
@@ -92,8 +93,8 @@ const passkeyButton = (flow: 'register' | 'sign-in', done: string, content: stri
   `<button type="button" class="${kind}" data-passkey="${flow}" data-done="${escape(done)}">${content}</button>`;
 
 /** A button that posts `body` to `endpoint`. `content` is trusted HTML (marks and escaped labels). */
-const button = (endpoint: string, body: object, content: string, { done, kind = 'outline' }: { done?: string; kind?: 'outline' | 'primary' | 'small' | 'link' } = {}) =>
-  `<button type="button" class="${kind}" data-endpoint="${endpoint}" data-body="${escape(JSON.stringify(body))}"${done ? ` data-done="${escape(done)}"` : ''}>${content}</button>`;
+const button = (endpoint: string, body: object, content: string, { done, kind = 'outline', confirm }: { done?: string; kind?: 'outline' | 'primary' | 'small' | 'link' | 'danger'; confirm?: string } = {}) =>
+  `<button type="button" class="${kind}" data-endpoint="${endpoint}" data-body="${escape(JSON.stringify(body))}"${done ? ` data-done="${escape(done)}"` : ''}${confirm ? ` data-confirm="${escape(confirm)}"` : ''}>${content}</button>`;
 
 export function signInPage({ returnTo, appName, error }: { returnTo: string; appName: string; error?: string }): string {
   const buttons = PROVIDERS.map((p) =>
@@ -163,7 +164,24 @@ export type AccountView = {
   error?: string;
 };
 
-export function accountPage(user: { name: string | null; email: string }, { linked, sessions = [], passkeys = [], canUnlink = true, error }: AccountView): string {
+/** The signed-in user as the account center shows it. */
+export type AccountUser = { name: string | null; email: string; role?: string | null; plan?: string | null; consentVersion?: string | null; sensitiveConsent?: string | null };
+
+/** The sections of the account center, in order: id and label. Each is a block of the one /account page, reached by its anchor. */
+export const ACCOUNT_SECTIONS = [
+  ['profile', 'Profile'],
+  ['sign-in', 'Sign-in'],
+  ['sessions', 'Devices'],
+  ['consents', 'Consents'],
+  ['apps', 'My apps'],
+  ['ai', 'AI usage'],
+  ['plan', 'Plan'],
+] as const;
+
+const section = (id: string, body: string) => `<section class="part" id="${id}">\n${body}\n</section>`;
+const empty = (text: string) => `<p class="hint">${text}</p>`;
+
+export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error }: AccountView): string {
   // The last provider can never be unlinked: it is the only way to sign in.
   const unlinkable = linked.length > 1;
   const rows = PROVIDERS.map((p) => {
@@ -174,21 +192,42 @@ export function accountPage(user: { name: string | null; email: string }, { link
     return `<li>${p.mark}<span class="grow">${escape(p.label)}</span>${action}</li>`;
   }).join('\n');
   const unlinkNote = unlinkable && !canUnlink ? `<p class="hint">To unlink a provider, sign in again first: unlinking needs a sign-in from the last day. ${button('/api/auth/sign-out', {}, 'Sign in again', { done: '/sign-in', kind: 'link' })}</p>` : '';
+  const isOwner = user.role === 'owner';
+  const nav = ACCOUNT_SECTIONS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('\n');
+  const consents = user.consentVersion
+    ? `<ul class="list"><li><span class="grow"><span class="title">Terms and privacy policy</span><span class="meta">accepted version ${escape(user.consentVersion)}</span></span></li><li><span class="grow"><span class="title">Sensitive data (health and body)</span><span class="meta">${user.sensitiveConsent ? 'allowed' : 'not allowed'}</span></span></li></ul>\n<p class="hint"><a href="/consent">Review or change your consent</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy policy</a></p>`
+    : isOwner
+      ? empty('The owner account needs no consent record. <a href="/terms">Terms</a> · <a href="/privacy">Privacy policy</a>')
+      : empty('You have not accepted the terms yet. <a href="/consent">Review and accept</a>');
+  const remove = isOwner
+    ? ''
+    : section('delete', `<h2>Delete my account</h2>\n<p class="hint">This removes your account and tells every app to delete your data. It cannot be undone.</p>\n${button('/api/auth/delete-user', {}, 'Delete my account', { done: '/sign-in', kind: 'danger', confirm: 'Delete your account and all your data in every app? This cannot be undone.' })}`);
   return layout(
     'Account',
     `<h1>${escape(user.name ?? user.email)}</h1>
 <p class="lead">${escape(user.email)}</p>
-<h2>Sign-in methods</h2>
+<nav class="tabs" aria-label="Account sections">
+${nav}
+</nav>
+${section('profile', `<h2>Profile</h2>
+<ul class="list"><li><span class="grow"><span class="title">${escape(user.name ?? user.email)}</span><span class="meta">${escape(user.email)}</span></span><span class="badge">${isOwner ? 'Owner' : 'User'}</span></li></ul>`)}
+${section('sign-in', `<h2>Sign-in methods</h2>
 <ul class="list">
 ${rows}
 </ul>
 ${unlinkNote}
-${passkeyList(passkeys, canUnlink)}
-${sessions.length ? sessionList(sessions) : ''}
+${passkeyList(passkeys, canUnlink)}`)}
+${section('sessions', sessions.length ? sessionList(sessions) : '<h2>Active sessions</h2>' + empty('No other sessions.'))}
+${section('consents', `<h2>Consents</h2>\n${consents}`)}
+${section('apps', `<h2>My apps</h2>\n${empty('The apps you use and the data each one keeps will be listed here, with export and deletion.')}`)}
+${section('ai', `<h2>AI usage</h2>\n${empty('Your AI requests and your monthly allowance will be shown here.')}`)}
+${section('plan', `<h2>Plan and payments</h2>\n<ul class="list"><li><span class="grow"><span class="title">Current plan</span></span><span class="badge">${escape(user.plan ?? 'free')}</span></li></ul>\n${empty('Payments will appear here when paid plans exist.')}`)}
+${remove}
 ${button('/api/auth/sign-out', {}, 'Sign out', { done: '/sign-in' })}`,
     'This account signs you in to every daysofme app.',
     error,
     PASSKEY_PAGE_SCRIPTS,
+    true,
   );
 }
 

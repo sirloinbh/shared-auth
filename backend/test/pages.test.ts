@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { returnName } from '../src/apps.js';
-import { accountPage, signInPage, signOutPage } from '../src/pages.js';
+import { ACCOUNT_SECTIONS, accountPage, signInPage, signOutPage } from '../src/pages.js';
 import { STYLES, TOKENS_VERSION } from '../src/styles.js';
 
 const own = 'https://auth.daysofme.com';
@@ -68,4 +68,27 @@ test('the return name is the app display name, the host for an unknown app, or t
   assert.equal(returnName('https://new-app.daysofme.com/', own), 'new-app.daysofme.com');
   assert.equal(returnName(`${own}/account`, own), 'your account');
   assert.equal(returnName('not a url', own), 'your account');
+});
+
+test('the account center has every section reachable from the navigation, with empty states for what comes later', () => {
+  const page = accountPage({ name: 'Guest', email: 'g@example.net', role: 'user', plan: 'free', consentVersion: '2026-12-15', sensitiveConsent: null }, { linked: [{ id: 'a1', providerId: 'github' }] });
+  assert.match(page, /<nav class="tabs" aria-label="Account sections">/);
+  for (const [id, label] of ACCOUNT_SECTIONS) {
+    assert.match(page, new RegExp(`<a href="#${id}">${label}</a>`), id);
+    assert.match(page, new RegExp(`<section class="part" id="${id}">`), id);
+  }
+  assert.match(page, /accepted version 2026-12-15/);
+  assert.match(page, /Sensitive data \(health and body\)<\/span><span class="meta">not allowed/);
+  assert.match(page, /will be listed here/);
+  assert.match(page, /Current plan[\s\S]*?<span class="badge">free<\/span>/);
+  assert.doesNotMatch(page, /<style|<script>|\sstyle=|\son[a-z]+=/i);
+});
+
+test('a user can delete the account, the owner cannot', () => {
+  const user = accountPage({ name: 'G', email: 'g@example.net', role: 'user' }, { linked: [] });
+  assert.match(user, /data-endpoint="\/api\/auth\/delete-user"[^>]*data-confirm="Delete your account/);
+  assert.match(user, /<span class="badge">User<\/span>/);
+  const owner = accountPage({ name: 'O', email: 'o@example.com', role: 'owner' }, { linked: [] });
+  assert.doesNotMatch(owner, /delete-user/);
+  assert.match(owner, /<span class="badge">Owner<\/span>/);
 });
