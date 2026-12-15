@@ -56,6 +56,20 @@ export const SCRIPT = `for (const b of document.querySelectorAll('button[data-en
 }
 `;
 
+// /assets/pages.js also saves forms (#110): a form with data-endpoint posts its fields as JSON.
+export const FORM_SCRIPT = `for (const f of document.querySelectorAll('form[data-endpoint]')) {
+  f.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const submit = f.querySelector('button[type=submit]');
+    if (submit) submit.disabled = true;
+    const r = await fetch(f.dataset.endpoint, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.fromEntries(new FormData(f))) });
+    const data = await r.json().catch(() => ({}));
+    if (r.ok) location.assign(f.dataset.done || location.pathname);
+    else { if (submit) submit.disabled = false; document.querySelector('#error').textContent = data.message || 'Something went wrong. Try again.'; }
+  });
+}
+`;
+
 // Passkey buttons (#54): fetch the WebAuthn options, let the browser create or use the passkey
 // (@simplewebauthn/browser, served at /assets/webauthn.js and loaded first), then send the result back to Better Auth.
 // Served as /assets/passkey.js.
@@ -86,7 +100,7 @@ for (const b of document.querySelectorAll('button[data-passkey]')) {
 `;
 
 /** The scripts of a page with passkey buttons; webauthn.js defines SimpleWebAuthnBrowser for passkey.js. */
-const PASSKEY_PAGE_SCRIPTS = ['/assets/pages.js', '/assets/webauthn.js', '/assets/passkey.js'];
+const PASSKEY_PAGE_SCRIPTS = ['/assets/pages.js', '/assets/forms.js', '/assets/webauthn.js', '/assets/passkey.js'];
 
 /** A button that runs the passkey flow, then goes to `done`. */
 const passkeyButton = (flow: 'register' | 'sign-in', done: string, content: string, kind: 'outline' | 'small' = 'outline') =>
@@ -164,8 +178,19 @@ export type AccountView = {
   error?: string;
 };
 
+const profileForm = (user: { name: string | null; email: string; timeZone?: string | null; locale?: string | null }) => `<form class="form" data-endpoint="/account/profile" data-done="/account#profile">
+<label>Display name<input name="name" value="${escape(user.name ?? '')}" maxlength="60" required autocomplete="name" /></label>
+<label>Time zone<input name="timeZone" value="${escape(user.timeZone ?? 'Asia/Seoul')}" list="zones" required /></label>
+<datalist id="zones">${ZONES.map((z) => `<option value="${z}"></option>`).join('')}</datalist>
+<label>Language<input name="locale" value="${escape(user.locale ?? 'ko')}" maxlength="35" required /></label>
+<button type="submit" class="small">Save profile</button>
+</form>
+<p class="hint">Apps use these for names, dates and times. Your image comes from GitHub or Google.</p>`;
+
+const ZONES = Intl.supportedValuesOf('timeZone');
+
 /** The signed-in user as the account center shows it. */
-export type AccountUser = { name: string | null; email: string; role?: string | null; plan?: string | null; consentVersion?: string | null; sensitiveConsent?: string | null };
+export type AccountUser = { name: string | null; email: string; timeZone?: string | null; locale?: string | null; role?: string | null; plan?: string | null; consentVersion?: string | null; sensitiveConsent?: string | null };
 
 /** The sections of the account center, in order: id and label. Each is a block of the one /account page, reached by its anchor. */
 export const ACCOUNT_SECTIONS = [
@@ -210,7 +235,8 @@ export function accountPage(user: AccountUser, { linked, sessions = [], passkeys
 ${nav}
 </nav>
 ${section('profile', `<h2>Profile</h2>
-<ul class="list"><li><span class="grow"><span class="title">${escape(user.name ?? user.email)}</span><span class="meta">${escape(user.email)}</span></span><span class="badge">${isOwner ? 'Owner' : 'User'}</span></li></ul>`)}
+<ul class="list"><li><span class="grow"><span class="title">${escape(user.name ?? user.email)}</span><span class="meta">${escape(user.email)}</span></span><span class="badge">${isOwner ? 'Owner' : 'User'}</span></li></ul>
+${profileForm(user)}`)}
 ${section('sign-in', `<h2>Sign-in methods</h2>
 <ul class="list">
 ${rows}
