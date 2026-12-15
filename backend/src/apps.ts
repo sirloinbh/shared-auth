@@ -6,11 +6,15 @@ const APPS: Record<string, { name: string; mode: AppMode; sensitive?: true }> = 
   'workout-memo': { name: 'FORM · My Workout Log', mode: 'owner-only', sensitive: true },
   'study-log': { name: 'Study Log', mode: 'open' },
   'health-log': { name: 'Diet, Sleep and Health Log', mode: 'owner-only', sensitive: true },
-  'life-journal': { name: 'Reviews & Diary', mode: 'open' },
+  'life-journal': { name: 'Life Journal', mode: 'open' },
   'money-ledger': { name: 'Ledger, Assets, Mock Trading', mode: 'open' },
   'cert-manager': { name: 'Cert Manager', mode: 'open' },
   'plan-routine': { name: 'Plan · Practice · Routine · Feedback', mode: 'open' },
   'dev-career-portfolio': { name: 'Dev Career Portfolio', mode: 'open' },
+  'mock-trading': { name: 'Mock Trading', mode: 'open' },
+  'news-digest': { name: 'News Digest', mode: 'open' },
+  'home': { name: 'Home', mode: 'open' },
+  'job-hunt': { name: 'Job Hunt', mode: 'open' },
 };
 
 /** The mode of a registered app (its `auth.mode`); an unknown name is open, as in the registry. */
