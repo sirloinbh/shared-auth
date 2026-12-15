@@ -236,5 +236,8 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   app.get('/privacy', (_req, res) => void res.type('html').send(privacyPage(legal, consentVersion)));
 
   app.get('/', (_req, res) => res.redirect(303, '/account'));
+
+  // Express's own 404 page sets `Content-Security-Policy: default-src 'none'`, replacing the policy above; the ZAP scan flags it (#104).
+  app.use((_req, res) => void res.status(404).type('text/plain').send('Not found'));
   return app;
 }
