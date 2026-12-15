@@ -5,6 +5,7 @@ import { loadConfig } from './config.js';
 import { alertErrorLine, newDeviceWatcher, pgSeenStore } from './new-device.js';
 import { snsConfigFrom, snsSender } from './sns.js';
 import { closeGracefully } from './shutdown.js';
+import { loadLegal, missingLegal } from './legal.js';
 import { createEventSender, signInSecurityEvent } from './security-events.js';
 import { consoleSignInLog } from './signin-log.js';
 
@@ -30,7 +31,9 @@ const auth = createAuth({ ...config, securityEvent }, pool, countUsers, (event) 
   securityEvent(signInSecurityEvent(event));
   void watchDevices(event);
 });
-const app = createApp(auth, { baseURL: config.baseURL, rootDomain: config.rootDomain, internalToken: config.internalToken, securityEvent, ping: async () => void (await pool.query('select 1')) });
+const legal = loadLegal();
+if (config.mode === 'open' && missingLegal(legal).length) console.warn(`WARNING: AUTH_MODE is open but ${missingLegal(legal).join(', ')} is not set, so the terms and privacy policy show as a draft`);
+const app = createApp(auth, { legal, baseURL: config.baseURL, rootDomain: config.rootDomain, internalToken: config.internalToken, securityEvent, ping: async () => void (await pool.query('select 1')) });
 
 console.log(`sign-up mode: ${config.mode}`);
 const changedRoles = await syncRoles(auth, config.allowedEmails);
