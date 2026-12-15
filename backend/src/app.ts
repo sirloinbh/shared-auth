@@ -12,6 +12,7 @@ import { checkProfile } from './profile.js';
 import type { EmitSecurityEvent } from './security-events.js';
 import type { LegalInfo } from './legal.js';
 import { internalRouter } from './suspension.js';
+import { type AvatarStore, checkAvatar, MAX_AVATAR_BYTES, memoryAvatarStore } from './avatar.js';
 import type { AiUsageReader } from './ai-usage.js';
 import type { AppSummariesReader } from './app-summaries.js';
 import { requestLog } from './request-log.js';
@@ -39,9 +40,9 @@ export const CONTENT_SECURITY_POLICY = [
 // The browser half of the passkey flow (#54), served from the installed package instead of a CDN.
 const WEBAUTHN_JS = readFileSync(join(dirname(createRequire(import.meta.url).resolve('@simplewebauthn/browser')), '..', 'dist', 'bundle', 'index.umd.min.js'), 'utf8');
 
-export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined };
+export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined; avatars?: AvatarStore | undefined };
 
-export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries }: AppOptions) {
+export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries, avatars = memoryAvatarStore() }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -216,7 +217,28 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const checked = checkProfile(req.body ?? {});
     if ('problem' in checked) return res.status(400).json({ message: checked.problem });
     await (await auth.$context).internalAdapter.updateUser(current.user.id, checked.update);
+    if (checked.update.image === null) await avatars.remove(current.user.id);
     res.json({ status: true });
+  });
+
+  // Uploads the profile image (#1649): the raw PNG or JPEG as the body. It is checked by its first bytes and size, stored as it is,
+  // and `image` becomes this service's /avatars URL with a version, so apps and browsers fetch the new file at once.
+  app.post('/account/avatar', express.raw({ type: () => true, limit: MAX_AVATAR_BYTES }), async (req, res) => {
+    if (req.get('origin') !== new URL(baseURL).origin) return res.status(403).json({ message: 'This request did not come from the account page.' });
+    const current = await session(req);
+    if (!current) return res.status(401).json({ message: 'Sign in again to change your profile.' });
+    const checked = checkAvatar(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+    if ('problem' in checked) return res.status(400).json({ message: checked.problem });
+    await avatars.put(current.user.id, checked.contentType, req.body as Buffer);
+    await (await auth.$context).internalAdapter.updateUser(current.user.id, { image: `${baseURL.replace(/\/+$/, '')}/avatars/${encodeURIComponent(current.user.id)}?v=${Date.now()}` });
+    res.json({ status: true });
+  });
+
+  // The image itself, public like a provider's avatar URL: the user id is random and the file is a fixed, sniff-proof type.
+  app.get('/avatars/:id', async (req, res) => {
+    const found = /^[A-Za-z0-9_-]{1,64}$/.test(req.params.id) ? await avatars.get(req.params.id) : null;
+    if (!found) return res.status(404).type('text/plain').send('Not found');
+    res.set({ 'Content-Type': found.contentType, 'Content-Disposition': 'inline', 'Cache-Control': 'public, max-age=31536000, immutable', 'Cross-Origin-Resource-Policy': 'cross-origin' }).send(found.data);
   });
 
   app.get('/sign-out', (req, res) => {
@@ -242,5 +264,10 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
 
   // Express's own 404 page sets `Content-Security-Policy: default-src 'none'`, replacing the policy above; the ZAP scan flags it (#104).
   app.use((_req, res) => void res.status(404).type('text/plain').send('Not found'));
+  // Errors answer JSON with the normal headers too, not Express's HTML page (which also replaces the policy). A body over the upload limit is a 413.
+  app.use((err: { status?: number; type?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    if (err.type === 'entity.too.large') return void res.status(413).json({ message: 'The image is larger than 1 MB.' });
+    res.status(err.status && err.status >= 400 && err.status < 500 ? err.status : 500).json({ message: 'Something went wrong. Try again.' });
+  });
   return app;
 }
