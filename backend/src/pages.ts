@@ -1,3 +1,4 @@
+import type { AiUsage } from './ai-usage.js';
 import { type LegalInfo, missingLegal } from './legal.js';
 
 // The three pages people see: sign in, account (link the other provider, manage passkeys), sign out.
@@ -178,6 +179,8 @@ export type AccountView = {
   canUnlink?: boolean;
   /** A fixed message for a failed link (rules.ts linkErrorMessage), never the query text. */
   error?: string;
+  /** This month's AI usage (#1602): undefined while shared-ai is not configured, null when it did not answer. */
+  aiUsage?: AiUsage | null;
 };
 
 const profileForm = (user: { name: string | null; email: string; timeZone?: string | null; locale?: string | null }) => `<form class="form" data-endpoint="/account/profile" data-done="/account#profile">
@@ -194,6 +197,19 @@ const ZONES = Intl.supportedValuesOf('timeZone');
 /** The signed-in user as the account center shows it. */
 export type AccountUser = { name: string | null; email: string; timeZone?: string | null; locale?: string | null; role?: string | null; plan?: string | null; consentVersion?: string | null; sensitiveConsent?: string | null };
 
+const tokens = (n: number) => n.toLocaleString('en-US');
+
+/** The AI usage section: this month's tokens against the limit, a meter, or why there is nothing to show (#1602). */
+function aiSection(usage: AiUsage | null | undefined): string {
+  const head = '<h2>AI usage</h2>';
+  if (usage === undefined) return `${head}\n${empty('AI usage is not available yet.')}`;
+  if (usage === null) return `${head}\n${empty('The AI service does not answer right now. Try again later.')}`;
+  const limit = usage.tokenLimit;
+  const meter = limit ? `<progress max="${limit}" value="${Math.min(usage.tokensUsed, limit)}" aria-label="AI tokens used this month"></progress>` : '';
+  const over = limit && usage.tokensUsed >= limit ? '<p class="hint">You have reached this month\'s allowance. It starts again next month.</p>' : '';
+  return `${head}\n<ul class="list"><li><span class="grow"><span class="title">Tokens used in ${escape(usage.month)}</span><span class="meta">${limit ? `of ${tokens(limit)} this month` : 'no monthly limit'}</span></span><span class="badge">${tokens(usage.tokensUsed)}</span></li></ul>\n${meter}${over}`;
+}
+
 /** The sections of the account center, in order: id and label. Each is a block of the one /account page, reached by its anchor. */
 export const ACCOUNT_SECTIONS = [
   ['profile', 'Profile'],
@@ -209,7 +225,7 @@ export const ACCOUNT_SECTIONS = [
 const section = (id: string, body: string) => `<section class="part" id="${id}">\n${body}\n</section>`;
 const empty = (text: string) => `<p class="hint">${text}</p>`;
 
-export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error }: AccountView): string {
+export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage }: AccountView): string {
   // The last provider can never be unlinked: it is the only way to sign in.
   const unlinkable = linked.length > 1;
   const rows = PROVIDERS.map((p) => {
@@ -250,7 +266,7 @@ ${section('sessions', sessions.length ? sessionList(sessions) : '<h2>Active sess
 ${section('consents', `<h2>Consents</h2>\n${consents}`)}
 ${section('data', `<h2>My data</h2>\n<p class="hint"><a href="/account/export">Download my account data</a> (JSON). Each app will add its own export. Deleting your account is at the bottom of this page.</p>`)}
 ${section('apps', `<h2>My apps</h2>\n${empty('The apps you use and the data each one keeps will be listed here, with export and deletion.')}`)}
-${section('ai', `<h2>AI usage</h2>\n${empty('Your AI requests and your monthly allowance will be shown here.')}`)}
+${section('ai', aiSection(aiUsage))}
 ${section('plan', `<h2>Plan and payments</h2>\n<ul class="list"><li><span class="grow"><span class="title">Current plan</span></span><span class="badge">${escape(user.plan ?? 'free')}</span></li></ul>\n${empty('Payments will appear here when paid plans exist.')}`)}
 ${remove}
 ${button('/api/auth/sign-out', {}, 'Sign out', { done: '/sign-in' })}`,
