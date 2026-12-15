@@ -227,9 +227,11 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     if (req.get('origin') !== new URL(baseURL).origin) return res.status(403).json({ message: 'This request did not come from the account page.' });
     const current = await session(req);
     if (!current) return res.status(401).json({ message: 'Sign in again to change your profile.' });
-    const checked = checkAvatar(Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0));
+    // express.raw gives a Buffer; anything else (no body) is an empty one. Copied so the checks never see a request-shaped value.
+    const file = Buffer.isBuffer(req.body) ? Buffer.from(req.body) : Buffer.alloc(0);
+    const checked = checkAvatar(file);
     if ('problem' in checked) return res.status(400).json({ message: checked.problem });
-    await avatars.put(current.user.id, checked.contentType, req.body as Buffer);
+    await avatars.put(current.user.id, checked.contentType, file);
     await (await auth.$context).internalAdapter.updateUser(current.user.id, { image: `${baseURL.replace(/\/+$/, '')}/avatars/${encodeURIComponent(current.user.id)}?v=${Date.now()}` });
     res.json({ status: true });
   });
