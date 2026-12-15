@@ -7,7 +7,8 @@ import { appMode, appSensitive, returnMode, returnName } from './apps.js';
 import { CONSENT_VERSION, type ConsentRow, gateProblem } from './consent.js';
 import type { Auth } from './auth.js';
 import { describeDevice } from './devices.js';
-import { aboutPage, accountPage, consentPage, PASSKEY_SCRIPT, privacyPage, termsPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
+import { aboutPage, accountPage, consentPage, FORM_SCRIPT, PASSKEY_SCRIPT, privacyPage, termsPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
+import { checkProfile } from './profile.js';
 import { internalRouter } from './suspension.js';
 import { requestLog } from './request-log.js';
 import { renewSessionCookie } from './session-cookie.js';
@@ -122,7 +123,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const passkeys = await (await auth.$context).adapter.findMany<PasskeyRow>({ model: 'passkey', where: [{ field: 'userId', value: current.user.id }] });
     res.type('html').send(
       accountPage(
-        { name: current.user.name ?? null, email: current.user.email, ...(({ role, plan, consentVersion, sensitiveConsent }) => ({ role, plan, consentVersion, sensitiveConsent }))(current.user as { role?: string; plan?: string; consentVersion?: string; sensitiveConsent?: string }) },
+        { name: current.user.name ?? null, email: current.user.email, ...(({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }) => ({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }))(current.user as { role?: string; plan?: string; consentVersion?: string; sensitiveConsent?: string; timeZone?: string; locale?: string }) },
         { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)) },
       ),
     );
@@ -178,6 +179,17 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     res.json({ status: true });
   });
 
+  // Saves the profile form: JSON { name?, timeZone?, locale?, removeImage? }. Same Origin rule as the other account routes.
+  app.post('/account/profile', express.json({ limit: '2kb' }), async (req, res) => {
+    if (req.get('origin') !== new URL(baseURL).origin) return res.status(403).json({ message: 'This request did not come from the account page.' });
+    const current = await session(req);
+    if (!current) return res.status(401).json({ message: 'Sign in again to change your profile.' });
+    const checked = checkProfile(req.body ?? {});
+    if ('problem' in checked) return res.status(400).json({ message: checked.problem });
+    await (await auth.$context).internalAdapter.updateUser(current.user.id, checked.update);
+    res.json({ status: true });
+  });
+
   app.get('/sign-out', (req, res) => {
     const returnTo = safeReturnTo(query(req.query.returnTo), rootDomain, account);
     res.type('html').send(signOutPage({ returnTo, appName: returnName(returnTo, baseURL) }));
@@ -188,6 +200,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   const asset = (type: string, body: string) => (_req: express.Request, res: express.Response) => void res.set('Cache-Control', 'no-cache').type(type).send(body);
   app.get('/assets/pages.css', asset('css', STYLES));
   app.get('/assets/pages.js', asset('js', SCRIPT));
+  app.get('/assets/forms.js', asset('js', FORM_SCRIPT));
   app.get('/assets/passkey.js', asset('js', PASSKEY_SCRIPT));
   app.get('/assets/webauthn.js', asset('js', WEBAUTHN_JS));
 

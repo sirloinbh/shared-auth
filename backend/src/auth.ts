@@ -135,6 +135,9 @@ export function authOptions(
         // The version of the separate sensitive-data consent (health and body data), empty when not given or withdrawn.
         sensitiveConsent: { type: 'string', required: false, input: false },
         // A suspension (#106): set only through the internal API. Sessions are deleted and new ones refused until restored.
+        // Set only through POST /account/profile (profile.ts); apps assume Seoul and Korean unless the user changed them.
+        timeZone: { type: 'string', required: false, defaultValue: 'Asia/Seoul', input: false },
+        locale: { type: 'string', required: false, defaultValue: 'ko', input: false },
         suspendedAt: { type: 'date', required: false, input: false },
         suspendedReason: { type: 'string', required: false, input: false },
       },
