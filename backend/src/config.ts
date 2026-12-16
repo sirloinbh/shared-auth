@@ -1,5 +1,6 @@
 import { type AppSummaryTarget, parseSummaryApps } from './app-summaries.js';
 import type { AuthConfig } from './auth.js';
+import { createPlanReader } from './plan-reader.js';
 import { parseAllowedEmails, parseAuthMode } from './rules.js';
 import { parseSignupLimits } from './signup-limit.js';
 
@@ -23,6 +24,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig & {
     appEventUrls: (env.APP_EVENT_URLS ?? '').split(',').map((u) => u.trim()).filter(Boolean),
     appEventSecret: env.APP_EVENT_SECRET ?? '',
     internalToken: env.INTERNAL_API_TOKEN || undefined,
+    planReader: env.BILLING_API_TOKEN ? createPlanReader({ url: env.BILLING_PLANS_URL || 'http://shared-billing-api:3118/internal/plans', token: env.BILLING_API_TOKEN }) : undefined,
     securityEventsUrl: env.SECURITY_EVENTS_URL || 'http://shared-security-api:3118/events',
     securityEventsToken: env.SECURITY_EVENTS_TOKEN || undefined,
     summaryApps: parseSummaryApps(env.ME_SUMMARY_APPS),
