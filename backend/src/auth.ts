@@ -3,6 +3,8 @@
 import { passkey } from '@better-auth/passkey';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
 import { APIError, createAuthMiddleware, getIP, isAPIError } from 'better-auth/api';
+import { customSession } from 'better-auth/plugins';
+import type { PlanReader } from './plan-reader.js';
 import { createSignupLimiter, type SignupLimits } from './signup-limit.js';
 import type { EmitSecurityEvent } from './security-events.js';
 import { notifyUserDeleted } from './app-events.js';
@@ -24,6 +26,8 @@ export type AuthConfig = {
   appEventSecret?: string;
   /** Service token of the internal API (suspend and restore); unset turns the API off. */
   internalToken?: string | undefined;
+  /** Reads the user's plan from shared-billing into the session (#1625); omitted keeps the stored plan, `free`. */
+  planReader?: PlanReader | undefined;
   /** Where security events go (#112); omitted means none are sent. */
   securityEvent?: EmitSecurityEvent | undefined;
   /** New sign-ups per IP per hour and per day in open mode (#114); omitted means no limit. */
@@ -148,7 +152,7 @@ export function authOptions(
     },
     user: {
       // The role is set here only (input: false), never from a request: ALLOWED_EMAILS is the owner list.
-      // plan is free until shared-billing sets it (#1625); consentVersion is empty until the consent gate (#1593) records one.
+      // plan stays free here; the session shows shared-billing's plan instead (plan-reader.ts, #1625); consentVersion is empty until the consent gate (#1593) records one.
       additionalFields: {
         role: { type: 'string', required: false, defaultValue: 'user', input: false },
         plan: { type: 'string', required: false, defaultValue: 'free', input: false },
@@ -242,6 +246,8 @@ export function authOptions(
     plugins: [
       // The consent records (#103).
       consentTable,
+      // The plan in the session comes from shared-billing, not from the user row (#1625). Billing down means `free`.
+      ...(config.planReader ? [customSession(async ({ user, session }) => ({ user: { ...user, plan: await config.planReader!(user.id) }, session }))] : []),
       // A passkey works only on this service's host (the relying party), so the browser offers it only on
       // the auth pages. Registering one needs a signed-in session (the plugin's default). Its sign-in creates
       // the session through the hooks above, so the allow list still applies.
