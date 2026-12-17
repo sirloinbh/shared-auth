@@ -1,4 +1,5 @@
 import type { AiUsage } from './ai-usage.js';
+import type { PaymentLine } from './billing-payments.js';
 import type { AppUsage } from './app-summaries.js';
 import { appName } from './apps.js';
 import { type LegalInfo, missingLegal } from './legal.js';
@@ -198,6 +199,10 @@ export type AccountView = {
   /** The apps that answered the summary call (#1601): undefined while it is not configured. Each links to https://<app>.<root domain>. */
   appUsage?: AppUsage[];
   rootDomain?: string;
+  /** The user's donations (#1628): undefined while billing is not configured, null when it did not answer. */
+  payments?: PaymentLine[] | null;
+  /** Where to donate (shared-billing's /donate); the link is shown only with `payments` */
+  donateUrl?: string;
 };
 
 const profileForm = (user: { name: string | null; email: string; timeZone?: string | null; locale?: string | null }) => `<form class="form" data-endpoint="/account/profile" data-done="/account#profile">
@@ -231,6 +236,27 @@ function appsSection(apps: AppUsage[] | undefined, rootDomain = 'daysofme.com'):
   return `${head}\n<ul class="list">\n${rows}\n</ul>\n${empty('Only counts and dates are shown here, never what is inside. An app that does not answer is left out.')}`;
 }
 
+const won = (n: number) => `${n.toLocaleString('en-US')} KRW`;
+const STATUS_TEXT: Record<string, string> = { paid: 'Paid', pending: 'Not completed', failed: 'Failed', review: 'Being checked' };
+
+/** The plan and payments section: the plan, then each donation with its status, any refund and the PortOne receipt (#1628). */
+function planSection(plan: string | null | undefined, payments: PaymentLine[] | null | undefined, donateUrl: string | undefined): string {
+  const head = `<h2>Plan and payments</h2>\n<ul class="list"><li><span class="grow"><span class="title">Current plan</span></span><span class="badge">${escape(plan ?? 'free')}</span></li></ul>`;
+  if (payments === undefined) return `${head}\n${empty('Payments will appear here when paid plans exist.')}`;
+  const donate = donateUrl && /^https?:\/\//.test(donateUrl) ? `<p class="hint"><a href="${escape(donateUrl)}">Make a donation</a></p>` : '';
+  if (payments === null) return `${head}\n${empty('Your payments cannot be shown right now. Try again later.')}\n${donate}`;
+  const shown = payments.filter((p) => p.status === 'paid' || p.refunded > 0);
+  if (!shown.length) return `${head}\n${empty('You have not made a payment yet.')}\n${donate}`;
+  const rows = shown
+    .map((p) => {
+      const refund = p.refunded ? ` · refunded ${won(p.refunded)}` : '';
+      const receipt = p.receiptUrl ? `<a class="small" href="${escape(p.receiptUrl)}" rel="noopener noreferrer">Receipt</a>` : '';
+      return `<li><span class="grow"><span class="title">Donation ${won(p.amount)}</span><span class="meta"><time datetime="${escape(p.createdAt)}">${escape(p.createdAt.slice(0, 10))}</time> · ${escape(STATUS_TEXT[p.status] ?? p.status)}${refund}</span></span>${receipt}</li>`;
+    })
+    .join('\n');
+  return `${head}\n<ul class="list">\n${rows}\n</ul>\n${donate}${empty('Cards are handled by PortOne; this site never sees your card number. Refunds follow the terms.')}`;
+}
+
 const tokens = (n: number) => n.toLocaleString('en-US');
 
 /** The AI usage section: this month's tokens against the limit, a meter, or why there is nothing to show (#1602). */
@@ -259,7 +285,7 @@ export const ACCOUNT_SECTIONS = [
 const section = (id: string, body: string) => `<section class="part" id="${id}">\n${body}\n</section>`;
 const empty = (text: string) => `<p class="hint">${text}</p>`;
 
-export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain }: AccountView): string {
+export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain, payments, donateUrl }: AccountView): string {
   // The last provider can never be unlinked: it is the only way to sign in.
   const unlinkable = linked.length > 1;
   const rows = PROVIDERS.map((p) => {
@@ -301,7 +327,7 @@ ${section('consents', `<h2>Consents</h2>\n${consents}`)}
 ${section('data', `<h2>My data</h2>\n<p class="hint"><a href="/account/export">Download my account data</a> (JSON). Each app will add its own export. Deleting your account is at the bottom of this page.</p>`)}
 ${section('apps', appsSection(appUsage, rootDomain))}
 ${section('ai', aiSection(aiUsage))}
-${section('plan', `<h2>Plan and payments</h2>\n<ul class="list"><li><span class="grow"><span class="title">Current plan</span></span><span class="badge">${escape(user.plan ?? 'free')}</span></li></ul>\n${empty('Payments will appear here when paid plans exist.')}`)}
+${section('plan', planSection(user.plan, payments, donateUrl))}
 ${remove}
 ${button('/api/auth/sign-out', {}, 'Sign out', { done: '/sign-in' })}`,
     'This account signs you in to every daysofme app.',

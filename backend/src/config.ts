@@ -1,5 +1,6 @@
 import { type AppSummaryTarget, parseSummaryApps } from './app-summaries.js';
 import type { AuthConfig } from './auth.js';
+import { createPaymentsReader, type PaymentsReader } from './billing-payments.js';
 import { createPlanReader } from './plan-reader.js';
 import { parseAllowedEmails, parseAuthMode } from './rules.js';
 import { parseSignupLimits } from './signup-limit.js';
@@ -11,7 +12,7 @@ const required = (env: NodeJS.ProcessEnv, key: string): string => {
 };
 
 /** Reads the service settings from the environment. Every key is listed in .env.example. */
-export function loadConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig & { databaseUrl: string; port: number; securityEventsUrl: string; securityEventsToken: string | undefined; aiUsageUrl: string; summaryApps: Record<string, AppSummaryTarget> } {
+export function loadConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig & { databaseUrl: string; port: number; securityEventsUrl: string; securityEventsToken: string | undefined; aiUsageUrl: string; summaryApps: Record<string, AppSummaryTarget>; paymentsReader: PaymentsReader | undefined; donateUrl: string } {
   const allowedEmails = parseAllowedEmails(env.ALLOWED_EMAILS);
   if (!allowedEmails.length) throw new Error('ALLOWED_EMAILS is empty, so nobody could sign in');
   return {
@@ -25,6 +26,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AuthConfig & {
     appEventSecret: env.APP_EVENT_SECRET ?? '',
     internalToken: env.INTERNAL_API_TOKEN || undefined,
     planReader: env.BILLING_API_TOKEN ? createPlanReader({ url: env.BILLING_PLANS_URL || 'http://shared-billing-api:3118/internal/plans', token: env.BILLING_API_TOKEN }) : undefined,
+    paymentsReader: env.BILLING_API_TOKEN ? createPaymentsReader({ url: env.BILLING_PAYMENTS_URL || 'http://shared-billing-api:3118/internal/payments', token: env.BILLING_API_TOKEN }) : undefined,
+    donateUrl: env.BILLING_DONATE_URL || 'https://billing.daysofme.com/donate',
     securityEventsUrl: env.SECURITY_EVENTS_URL || 'http://shared-security-api:3118/events',
     securityEventsToken: env.SECURITY_EVENTS_TOKEN || undefined,
     summaryApps: parseSummaryApps(env.ME_SUMMARY_APPS),
