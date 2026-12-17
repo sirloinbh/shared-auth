@@ -14,6 +14,7 @@ import type { LegalInfo } from './legal.js';
 import { internalRouter } from './suspension.js';
 import { type AvatarStore, checkAvatar, MAX_AVATAR_BYTES, memoryAvatarStore } from './avatar.js';
 import type { AiUsageReader } from './ai-usage.js';
+import type { PaymentsReader } from './billing-payments.js';
 import type { AppSummariesReader } from './app-summaries.js';
 import { requestLog } from './request-log.js';
 import { renewSessionCookie } from './session-cookie.js';
@@ -40,9 +41,9 @@ export const CONTENT_SECURITY_POLICY = [
 // The browser half of the passkey flow (#54), served from the installed package instead of a CDN.
 const WEBAUTHN_JS = readFileSync(join(dirname(createRequire(import.meta.url).resolve('@simplewebauthn/browser')), '..', 'dist', 'bundle', 'index.umd.min.js'), 'utf8');
 
-export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined; avatars?: AvatarStore | undefined };
+export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined; avatars?: AvatarStore | undefined; payments?: PaymentsReader | undefined; donateUrl?: string | undefined };
 
-export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries, avatars = memoryAvatarStore() }: AppOptions) {
+export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries, avatars = memoryAvatarStore(), payments: paymentsReader, donateUrl }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -126,11 +127,11 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const { freshAge } = (await auth.$context).sessionConfig;
     const canUnlink = freshAge === 0 || Date.now() - new Date(current.session.createdAt).getTime() < freshAge * 1000;
     const passkeys = await (await auth.$context).adapter.findMany<PasskeyRow>({ model: 'passkey', where: [{ field: 'userId', value: current.user.id }] });
-    const [usage, appUsage] = await Promise.all([aiUsage ? aiUsage(req.headers.cookie) : undefined, appSummaries ? appSummaries(current.user.id) : undefined]);
+    const [usage, appUsage, payments] = await Promise.all([aiUsage ? aiUsage(req.headers.cookie) : undefined, appSummaries ? appSummaries(current.user.id) : undefined, paymentsReader ? paymentsReader(current.user.id) : undefined]);
     res.type('html').send(
       accountPage(
         { name: current.user.name ?? null, email: current.user.email, ...(({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }) => ({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }))(current.user as { role?: string; plan?: string; consentVersion?: string; sensitiveConsent?: string; timeZone?: string; locale?: string }) },
-        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage, appUsage, rootDomain },
+        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage, appUsage, rootDomain, payments, ...(paymentsReader && donateUrl ? { donateUrl } : {}) },
       ),
     );
   });
@@ -174,6 +175,8 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
       exportedAt: new Date().toISOString(),
       note: 'Your account data held by the daysofme sign-in service. Each app keeps its own data.',
       profile: { id: u.id, name: u.name ?? null, email: u.email ?? null, image: u.image ?? null, role: u.role ?? 'user', plan: u.plan ?? 'free', timeZone: u.timeZone ?? null, locale: u.locale ?? null, createdAt: u.createdAt ?? null, consentVersion: u.consentVersion ?? null, sensitiveConsent: u.sensitiveConsent ?? null },
+      // Donations and refunds from shared-billing (#1628); null when billing is off or does not answer.
+      payments: paymentsReader ? ((await paymentsReader(u.id))?.map(({ id, createdAt, amount, status, refunded }) => ({ id, createdAt, amount, currency: 'KRW', status, refunded })) ?? null) : undefined,
       signInMethods: accounts.map((x) => ({ provider: x.providerId, linkedAt: x.createdAt })),
       passkeys: passkeys.map((k) => ({ name: k.name ?? null, createdAt: k.createdAt })),
       consents: consents.map((c) => ({ document: c.document, version: c.version, acceptedAt: c.acceptedAt, ip: c.ip ?? null, withdrawnAt: c.withdrawnAt ?? null })),

@@ -36,7 +36,7 @@ const auth = createAuth({ ...config, securityEvent }, pool, countUsers, (event) 
 });
 const legal = loadLegal();
 if (config.mode === 'open' && missingLegal(legal).length) console.warn(`WARNING: AUTH_MODE is open but ${missingLegal(legal).join(', ')} is not set, so the terms and privacy policy show as a draft`);
-const app = createApp(auth, { legal, baseURL: config.baseURL, rootDomain: config.rootDomain, internalToken: config.internalToken, securityEvent, avatars: pgAvatarStore(pool), appSummaries: Object.keys(config.summaryApps).length ? createSummaryReader({ apps: config.summaryApps }) : undefined, aiUsage: config.aiUsageUrl ? createAiUsageReader({ url: config.aiUsageUrl }) : undefined, ping: async () => void (await pool.query('select 1')) });
+const app = createApp(auth, { legal, baseURL: config.baseURL, rootDomain: config.rootDomain, internalToken: config.internalToken, securityEvent, payments: config.paymentsReader, donateUrl: config.donateUrl, avatars: pgAvatarStore(pool), appSummaries: Object.keys(config.summaryApps).length ? createSummaryReader({ apps: config.summaryApps }) : undefined, aiUsage: config.aiUsageUrl ? createAiUsageReader({ url: config.aiUsageUrl }) : undefined, ping: async () => void (await pool.query('select 1')) });
 
 console.log(`sign-up mode: ${config.mode}`);
 const changedRoles = await syncRoles(auth, config.allowedEmails);
