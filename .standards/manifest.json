@@ -1,5 +1,5 @@
 {
-  "centralSha": "37f7a83c41baf21ceb960a16a15f7758ee2b898a",
+  "centralSha": "d2977a4a5e926add3a4f1364eba81937745bf834",
   "profile": "service",
   "project": null,
   "files": {
@@ -229,7 +229,7 @@
     },
     "deploy/backup.sh": {
       "mode": "full",
-      "sha256": "2662f96c793f1a372a5effafcc65f4b6874f267e25b367e0710a2220d07d446a",
+      "sha256": "5e6a4ddeadab7f433199c77f18a46439737e51dd73e898bc4ba043a2a4da69bf",
       "source": "templates/deploy/deploy/backup.sh.tmpl"
     },
     "deploy/backup.timer": {
@@ -269,7 +269,7 @@
     },
     "deploy/report.sh": {
       "mode": "full",
-      "sha256": "ecd9a7839c917892d114a8515af9283cbc730553b89ebb4ccdaf116a8af2ea41",
+      "sha256": "c19efafee81218220927079a8b5cd43205659e81ca3835029316d2c2c13bce68",
       "source": "templates/deploy/deploy/report.sh.tmpl"
     },
     "deploy/report.timer": {
