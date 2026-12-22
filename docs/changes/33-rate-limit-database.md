@@ -1,6 +1,6 @@
 # #33 Keep the sign-in rate limit counts across restarts
 
-Issue: https://github.com/sirloinbh/shared-auth/issues/33 (card: sirloinbh/shared-security#33)
+Card: sirloinbh/shared-security#33
 
 ## Purpose
 
