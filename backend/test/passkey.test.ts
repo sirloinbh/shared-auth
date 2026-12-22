@@ -19,7 +19,7 @@ const config: AuthConfig = {
 };
 
 function setup() {
-  const db: Record<string, Record<string, unknown>[]> = { user: [], session: [], account: [], verification: [], passkey: [] };
+  const db: Record<string, Record<string, unknown>[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [] };
   const auth = createAuth(config, memoryAdapter(db), async () => db.user!.length, () => {});
   return { auth, db, app: createApp(auth, { baseURL: config.baseURL, rootDomain: config.rootDomain, ping: async () => {} }) };
 }

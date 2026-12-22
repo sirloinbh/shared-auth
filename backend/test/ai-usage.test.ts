@@ -42,7 +42,7 @@ test('the section shows the month, the limit and a meter, or says why there is n
 
 test('the account page asks shared-ai with the signed-in user\'s own cookies and shows what comes back', async () => {
   const config: AuthConfig = { baseURL: BASE_URL, rootDomain: 'daysofme.com', secret: 'test-secret-that-is-long-enough-for-better-auth-0123456789', allowedEmails: ['owner@example.com'], github: { clientId: 'gh-id', clientSecret: 'gh-secret' }, google: { clientId: 'go-id', clientSecret: 'go-secret' }, production: false };
-  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [] };
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [] };
   const auth = createAuth(config, memoryAdapter(db), async () => db.user!.length, () => {});
   const seen: Array<string | undefined> = [];
   const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {}, aiUsage: async (cookie) => (seen.push(cookie), USAGE) }));

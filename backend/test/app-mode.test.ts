@@ -32,7 +32,7 @@ test('workout-memo and health-log are owner-only; other and unknown apps are ope
 });
 
 test('an outside user gets into an open app and a 403 in an owner-only app; the owner gets into both', async () => {
-  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [] };
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [] };
   const auth = createAuth(config, memoryAdapter(db), async () => db.user!.length, () => {});
   const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {} }));
   try {

@@ -45,7 +45,7 @@ const config: AuthConfig = { baseURL: BASE_URL, rootDomain: 'daysofme.com', secr
 const CLIENT = { ip: '203.0.113.9', userAgent: 'test' };
 
 test('upload, serve with a fixed type and the strict policy, replace, and remove', async () => {
-  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], consent: [] };
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] };
   const auth = createAuth(config, memoryAdapter(db), async () => db.user!.length, () => {});
   const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {}, avatars: memoryAvatarStore() }));
   try {

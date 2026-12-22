@@ -57,7 +57,7 @@ test('the session shows the plan from billing, and free when billing is down', a
   let clock = 0;
   const planReader = createPlanReader({ url: 'http://billing/p', token: 't', now: () => clock, fetch: (async () => (billing === 'down' ? Promise.reject(new Error('down')) : json({ plan: billing }))) as never });
   const config: AuthConfig = { baseURL: BASE_URL, rootDomain: 'daysofme.com', secret: 'test-secret-that-is-long-enough-for-better-auth-0123456789', allowedEmails: ['owner@example.com'], mode: 'open', github: { clientId: 'a', clientSecret: 'b' }, google: { clientId: 'c', clientSecret: 'd' }, production: false, planReader };
-  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], consent: [] };
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] };
   const auth = createAuth(config, memoryAdapter(db), async () => db.user!.length, () => {});
   const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {} }));
   try {

@@ -85,6 +85,14 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     next();
   });
 
+  // A 429 from Better Auth's rate limit is reported as a security event (#33): facts only, no query string or body.
+  app.use('/api/auth', (req, res, next) => {
+    const path = req.path;
+    res.on('finish', () => {
+      if (res.statusCode === 429) securityEvent?.({ type: 'rate_limited', ip: req.get('x-real-ip') ?? null, userAgent: req.get('user-agent') ?? null, details: { path } });
+    });
+    next();
+  });
   // Better Auth reads the raw body itself, so it is mounted before any body parser.
   app.all('/api/auth/*splat', toNodeHandler(auth));
 

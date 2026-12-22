@@ -61,8 +61,8 @@ export const SESSION = { expiresIn: 30 * DAY, updateAge: DAY, cookieCache: { ena
 export const CLIENT_IP_HEADER = 'x-real-ip';
 
 /**
- * Request limits per client IP and path (#37). Better Auth counts in memory, which fits the one API
- * container; a restart clears the counts. Paths are relative to /api/auth.
+ * Request limits per client IP and path (#37). The counts are kept in the database (`rateLimit` table, #33), so a
+ * restart or deploy does not reset an attacker's count. Paths are relative to /api/auth.
  */
 export const RATE_LIMIT = {
   window: 60,
@@ -257,7 +257,7 @@ export function authOptions(
     trustedOrigins: [config.baseURL, `https://*.${config.rootDomain}`],
     rateLimit: {
       enabled: true,
-      storage: 'memory',
+      storage: 'database',
       window: RATE_LIMIT.window,
       max: RATE_LIMIT.max,
       customRules: { ...RATE_LIMIT.rules, '/get-session': internalSessionCheck },

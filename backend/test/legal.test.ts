@@ -27,7 +27,7 @@ test('the legal settings are read from the environment, and what is missing is n
 });
 
 async function serve(legal = loadLegal({}), run: (base: string, auth: ReturnType<typeof createAuth>, db: Record<string, unknown[]>) => Promise<void>) {
-  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], consent: [] };
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] };
   const auth = createAuth(config, memoryAdapter(db), async () => db.user!.length, () => {});
   const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {}, legal }));
   try {

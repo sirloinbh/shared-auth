@@ -37,7 +37,7 @@ test('the sixth sign-up from one IP in an hour and the day cap are refused, and 
   assert.equal(limiter.take(null), null, 'an unknown IP counts only against the day');
 });
 
-const newDb = () => ({ user: [], session: [], account: [], verification: [], passkey: [], consent: [] }) as Record<string, unknown[]>;
+const newDb = () => ({ user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] }) as Record<string, unknown[]>;
 const recorder = () => {
   const events: string[] = [];
   return { events, securityEvent: Object.assign((e: { type: string }) => void events.push(e.type), { idle: async () => {} }) };
