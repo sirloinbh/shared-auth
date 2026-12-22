@@ -85,15 +85,16 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     next();
   });
 
-  // Better Auth reads the raw body itself, so it is mounted before any body parser.
-  const authHandler = toNodeHandler(auth);
-  app.all('/api/auth/*splat', (req, res, next) => {
-    // A 429 is Better Auth's rate limit (#33): report it as a security event, facts only (no query string, no body).
+  // A 429 from Better Auth's rate limit is reported as a security event (#33): facts only, no query string or body.
+  app.use('/api/auth', (req, res, next) => {
+    const path = req.path;
     res.on('finish', () => {
-      if (res.statusCode === 429) securityEvent?.({ type: 'rate_limited', ip: req.get('x-real-ip') ?? null, userAgent: req.get('user-agent') ?? null, details: { path: req.path.replace(/^\/api\/auth/, '') } });
+      if (res.statusCode === 429) securityEvent?.({ type: 'rate_limited', ip: req.get('x-real-ip') ?? null, userAgent: req.get('user-agent') ?? null, details: { path } });
     });
-    return authHandler(req, res).catch(next);
+    next();
   });
+  // Better Auth reads the raw body itself, so it is mounted before any body parser.
+  app.all('/api/auth/*splat', toNodeHandler(auth));
 
 
   const account = `${baseURL}/account`;
