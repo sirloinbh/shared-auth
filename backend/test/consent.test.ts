@@ -31,7 +31,7 @@ test('the gate: the owner is exempt, a user needs the current version, sensitive
 });
 
 test('a new user cannot pass an app check before consenting; raising the version asks again; withdrawal is recorded', async () => {
-  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], consent: [] };
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] };
   const auth = createAuth(config, memoryAdapter(db), async () => db.user!.length, () => {});
   const serve = (consentVersion?: string) => listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {}, ...(consentVersion ? { consentVersion } : {}) }));
   const first = await serve();

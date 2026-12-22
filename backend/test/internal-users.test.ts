@@ -19,7 +19,7 @@ const config: AuthConfig = {
 const CLIENT = { ip: '203.0.113.9', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' };
 
 async function stack() {
-  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], consent: [] };
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] };
   const auth = createAuth(config, memoryAdapter(db), async () => db.user!.length, () => {});
   const events: Array<{ type: string; userId?: string; details?: unknown }> = [];
   const emit = Object.assign((e: { type: string }) => void events.push(e), { hit: () => {} }) as never;

@@ -16,7 +16,7 @@ const config: AuthConfig = {
 };
 
 function setup({ ping = async () => {}, production = false } = {}) {
-  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [] };
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [] };
   const auth = createAuth({ ...config, production }, memoryAdapter(db), async () => db.user!.length, () => {});
   return { auth, db, app: createApp(auth, { baseURL: config.baseURL, rootDomain: config.rootDomain, ping }) };
 }
@@ -169,6 +169,29 @@ test('sign-in starts are limited per client IP from X-Real-IP, and going over an
     // Another client behind the same proxy has its own count.
     assert.equal(await startSignIn(base, { 'x-real-ip': '203.0.113.11' }), 200);
   });
+});
+
+test('the sign-in count is kept in the database, so a restart does not reset it (#33)', async () => {
+  const max = RATE_LIMIT.rules['/sign-in/*'].max;
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [] };
+  const boot = (securityEvent?: (e: { type: string }) => void) => {
+    const auth = createAuth(config, memoryAdapter(db), async () => 0, () => {});
+    return createApp(auth, { baseURL: config.baseURL, rootDomain: config.rootDomain, ping: async () => {}, securityEvent: securityEvent as never });
+  };
+  const ip = { 'x-real-ip': '203.0.113.40' };
+  await serve(boot(), async (base) => {
+    for (let i = 0; i < max; i++) assert.equal(await startSignIn(base, ip), 200, `request ${i + 1}`);
+  });
+  // The counts are rows in the database, not process memory (Better Auth's memory store is shared by every instance in one process, so this is the check that tells them apart).
+  assert.ok(db.rateLimit!.length > 0, 'rate limit rows are written to the database');
+  // A new process: new Better Auth instance, same database.
+  const events: { type: string }[] = [];
+  await serve(boot((e) => events.push(e)), async (base) => {
+    assert.equal(await startSignIn(base, ip), 429);
+    assert.equal(await startSignIn(base, { 'x-real-ip': '203.0.113.41' }), 200);
+  });
+  assert.deepEqual(events.map((e) => e.type), ['rate_limited']);
+  assert.deepEqual(events[0], { type: 'rate_limited', ip: '203.0.113.40', userAgent: events[0] && (events[0] as { userAgent?: string }).userAgent, details: { path: '/sign-in/social' } });
 });
 
 test('a forged X-Forwarded-For does not move a client to a fresh count', async () => {

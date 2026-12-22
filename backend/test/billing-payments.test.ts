@@ -54,7 +54,7 @@ test('the section shows the plan, each paid donation with its receipt and refund
 
 test('the account page and the export read payments for the signed-in user only', async () => {
   const config: AuthConfig = { baseURL: BASE_URL, rootDomain: 'daysofme.com', secret: 'test-secret-that-is-long-enough-for-better-auth-0123456789', allowedEmails: ['owner@example.com'], mode: 'open', github: { clientId: 'a', clientSecret: 'b' }, google: { clientId: 'c', clientSecret: 'd' }, production: false };
-  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], consent: [] };
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] };
   const auth = createAuth(config, memoryAdapter(db), async () => db.user!.length, () => {});
   const asked: string[] = [];
   const payments = async (userId: string) => (asked.push(userId), [LINE]);

@@ -90,7 +90,7 @@ test('sign-in outcomes become sign_in.success and sign_in.failed with the reason
 
 test('each account action produces its event', async () => {
   const intake = await fakeIntake();
-  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], consent: [] };
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] };
   const securityEvent = createEventSender({ url: intake.url, token: 'secret-token' });
   const auth = createAuth({ ...config, securityEvent, appEventUrls: [] }, memoryAdapter(db), async () => db.user!.length, (e) => securityEvent(signInSecurityEvent(e)));
   const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {}, internalToken: 'svc', securityEvent }));

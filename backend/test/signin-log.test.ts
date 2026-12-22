@@ -23,7 +23,7 @@ const signInWithGitHub = (base: string, account: { id: number; email: string }, 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 function setup(allowedEmails = config.allowedEmails) {
-  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [] };
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [] };
   const events: SignInEvent[] = [];
   const auth = createAuth({ ...config, allowedEmails }, memoryAdapter(db), async () => db.user!.length, (e) => events.push(e));
   return { db, events, app: createApp(auth, { baseURL: config.baseURL, rootDomain: config.rootDomain, ping: async () => {} }) };

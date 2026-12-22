@@ -17,7 +17,7 @@ const config: AuthConfig = {
   production: false,
 };
 const CLIENT = { ip: '203.0.113.9', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' };
-const newDb = () => ({ user: [], session: [], account: [], verification: [], passkey: [], consent: [] }) as Record<string, unknown[]>;
+const newDb = () => ({ user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] }) as Record<string, unknown[]>;
 
 async function stack(internalToken: string | undefined = 'service-token') {
   const db = newDb();
