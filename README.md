@@ -58,7 +58,7 @@ Built on `@better-auth/passkey` 1.7.15 (pinned; it brings `@simplewebauthn/serve
 
 ## Request limits
 
-Better Auth's rate limit, set in `RATE_LIMIT` in `backend/src/auth.ts` (#37). It counts requests to `/api/auth/*` per client IP and path, in memory (one API container; a restart clears the counts). Over the limit, the answer is `429` with `X-Retry-After` in seconds.
+Better Auth's rate limit, set in `RATE_LIMIT` in `backend/src/auth.ts` (#37). It counts requests to `/api/auth/*` per client IP and path, in the database (`rateLimit` table, created by `dist/migrate.js`; a restart or deploy keeps the counts, #33). Each 429 is sent to shared-security as a `rate_limited` event (IP, user agent, path). Over the limit, the answer is `429` with `X-Retry-After` in seconds.
 
 | Path under `/api/auth` | Limit |
 |---|---|
