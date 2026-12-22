@@ -1,5 +1,5 @@
 {
-  "centralSha": "1d4123920ee22d92d73229232e0b80a421329e53",
+  "centralSha": "409f232d97021e51b0c2719640713aa02d68e103",
   "profile": "service",
   "project": null,
   "files": {
@@ -90,7 +90,7 @@
     },
     ".github/dependabot.yml": {
       "mode": "full",
-      "sha256": "603f07f322e22b83ecedb134ff75b898fb5c674f35428a2237c926def49f7f28",
+      "sha256": "43d6a708ed693736bc149886799ee9ed7742f90fb1f2f42d14d2205203764eb2",
       "source": "templates/service/.github/dependabot.yml"
     },
     ".github/ISSUE_TEMPLATE/task.md": {
@@ -107,6 +107,11 @@
       "mode": "full",
       "sha256": "7ce64af9c4873e0a8b0b09544e85fcd1ae82546849220dc5b4205d8ab19dfd21",
       "source": "templates/service/.github/workflows/ci.yml.tmpl"
+    },
+    ".github/workflows/dependabot-auto-merge.yml": {
+      "mode": "full",
+      "sha256": "20948a737ec42f7f4560ac64a76a570b78ce51bda5bdba9c896502b310e91f9e",
+      "source": "templates/service/.github/workflows/dependabot-auto-merge.yml"
     },
     ".gitignore": {
       "mode": "section",
@@ -229,7 +234,7 @@
     },
     "deploy/backup.sh": {
       "mode": "full",
-      "sha256": "5e6a4ddeadab7f433199c77f18a46439737e51dd73e898bc4ba043a2a4da69bf",
+      "sha256": "4d9aebc18c9c8d4fd6143089c9a0b91d8c92915661df7fa2a2fd90f7d2cf00e5",
       "source": "templates/deploy/deploy/backup.sh.tmpl"
     },
     "deploy/backup.timer": {
@@ -259,7 +264,7 @@
     },
     "deploy/remote-deploy.sh": {
       "mode": "full",
-      "sha256": "e4ed0fb142bcb923698fe74973b01baaac3a0c06cc43201ac2c3a014358d2661",
+      "sha256": "798a400556ff615ac6ee85488425fe61fc438501fdd3a2b51a589d7fa5892297",
       "source": "templates/deploy/deploy/remote-deploy.sh.tmpl"
     },
     "deploy/report.service": {
@@ -289,7 +294,7 @@
     },
     "deploy/ssm-get.sh": {
       "mode": "full",
-      "sha256": "f6a119028e92e408b0c8df84c336baa6b073bbf221b70be33c7e5976e39e66e2",
+      "sha256": "224dc32f94f20b6ad8a2c42e60d96512ece305a0536f1f9aef0af34b598a1507",
       "source": "templates/deploy/deploy/ssm-get.sh.tmpl"
     },
     "LICENSE": {
