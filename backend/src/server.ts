@@ -27,6 +27,7 @@ const watchDevices = newDeviceWatcher({
   store: pgSeenStore(pool),
   send,
   onError: (err) => console.error(alertErrorLine(err)),
+  isOwner: async (userId) => (await pool.query<{ role: string | null }>('select role from "user" where id = $1', [userId])).rows[0]?.role === 'owner',
   onNew: (event, what) => securityEvent({ type: 'sign_in.new_device', userId: event.userId, ip: event.ip, userAgent: event.userAgent, details: { provider: event.provider, newIp: what.newIp, newDevice: what.newDevice } }),
 });
 const auth = createAuth({ ...config, securityEvent }, pool, countUsers, (event) => {

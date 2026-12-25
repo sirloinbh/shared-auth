@@ -80,3 +80,17 @@ test('sign-in records go with the account and are pruned after 12 months (#138)'
   assert.deepEqual(calls[0]!.params, [SEEN_RETENTION_DAYS]);
   assert.equal(SEEN_RETENTION_DAYS, 365);
 });
+
+test('in open mode only an owner\'s new device sends an alert (#137)', async () => {
+  const sent: string[] = [];
+  const errors: unknown[] = [];
+  const watch = newDeviceWatcher({ store: memorySeenStore(), send: async (t) => void sent.push(t), onError: (e) => errors.push(e), isOwner: async (id) => id === 'owner' });
+  await watch(success('203.0.113.7', CHROME_131, 'guest'));
+  assert.equal(sent.length, 0);
+  await watch(success('203.0.113.7', CHROME_131, 'owner'));
+  assert.equal(sent.length, 1);
+  // The guest's sign-in was still remembered, so a later promotion does not report their usual place.
+  await watch(success('203.0.113.7', CHROME_131, 'guest'));
+  assert.equal(sent.length, 1);
+  assert.deepEqual(errors, []);
+});
