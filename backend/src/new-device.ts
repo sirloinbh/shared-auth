@@ -41,8 +41,29 @@ export const SEEN_TABLE_SQL = `create table if not exists sign_in_seen (
   kind text not null,
   value_hash text not null,
   first_seen timestamptz not null default now(),
-  primary key (user_id, kind, value_hash)
+  primary key (user_id, kind, value_hash),
+  constraint sign_in_seen_user_id_fkey foreign key (user_id) references "user" (id) on delete cascade
 )`;
+
+/** Months the privacy policy says security records are kept (pages.ts). */
+export const SEEN_RETENTION_DAYS = 365;
+
+/**
+ * For a table made before the foreign key existed (#138): drops the rows of users that no longer exist,
+ * then adds the key, so deleting an account deletes its rows. Safe to run on every migration.
+ */
+export const SEEN_FK_SQL = `do $$ begin
+  if not exists (select 1 from pg_constraint where conname = 'sign_in_seen_user_id_fkey') then
+    delete from sign_in_seen where user_id not in (select id from "user");
+    alter table sign_in_seen add constraint sign_in_seen_user_id_fkey foreign key (user_id) references "user" (id) on delete cascade;
+  end if;
+end $$`;
+
+/** Deletes rows older than the retention period. Returns how many were deleted. */
+export async function pruneSeen(pool: Pick<pg.Pool, 'query'>): Promise<number> {
+  const r = await pool.query('delete from sign_in_seen where first_seen < now() - make_interval(days => $1)', [SEEN_RETENTION_DAYS]);
+  return r.rowCount ?? 0;
+}
 
 export function pgSeenStore(pool: pg.Pool): SeenStore {
   return {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { alertErrorLine, deviceOf, memorySeenStore, newDeviceWatcher } from '../src/new-device.js';
+import { alertErrorLine, deviceOf, memorySeenStore, newDeviceWatcher, pruneSeen, SEEN_FK_SQL, SEEN_RETENTION_DAYS, SEEN_TABLE_SQL } from '../src/new-device.js';
 import type { SignInEvent } from '../src/signin-log.js';
 
 const CHROME_131 = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
@@ -68,4 +68,15 @@ test('the device drops version numbers only', () => {
   assert.equal(deviceOf(CHROME_131), deviceOf(CHROME_132));
   assert.notEqual(deviceOf(CHROME_131), deviceOf(IPHONE));
   assert.equal(deviceOf(null), null);
+});
+
+test('sign-in records go with the account and are pruned after 12 months (#138)', async () => {
+  assert.match(SEEN_TABLE_SQL, /references "user" \(id\) on delete cascade/);
+  assert.match(SEEN_FK_SQL, /delete from sign_in_seen where user_id not in \(select id from "user"\)[\s\S]*on delete cascade/);
+  const calls: { sql: string; params?: unknown[] }[] = [];
+  const pool = { query: async (sql: string, params?: unknown[]) => (calls.push({ sql, params }), { rowCount: 3 }) };
+  assert.equal(await pruneSeen(pool as never), 3);
+  assert.match(calls[0]!.sql, /delete from sign_in_seen where first_seen < now\(\)/);
+  assert.deepEqual(calls[0]!.params, [SEEN_RETENTION_DAYS]);
+  assert.equal(SEEN_RETENTION_DAYS, 365);
 });
