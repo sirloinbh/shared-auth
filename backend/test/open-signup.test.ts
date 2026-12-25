@@ -166,3 +166,20 @@ test('notifyUserDeleted reports failures by host without the secret', async () =
   assert.ok(!JSON.stringify(failures).includes('sssh'));
   assert.deepEqual(await notifyUserDeleted({ urls: [], secret: '' }, 'u1'), []);
 });
+
+test('Better Auth\'s update-user is disabled, so name and image cannot skip the profile checks (#139)', async () => {
+  const db = newDb();
+  const auth = createAuth({ ...config, mode: 'open' }, memoryAdapter(db), async () => db.user!.length, () => {});
+  const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {} }));
+  try {
+    const cookie = sessionCookie(await signInWithGitHub(base, { id: 8, email: 'guest8@example.net' }, CLIENT));
+    const get = async () => (await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie } })).json()) as { user: { name: string; image?: string | null } };
+    const before = (await get()).user;
+    const res = await fetch(`${base}/api/auth/update-user`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE_URL, cookie }, body: JSON.stringify({ name: 'x'.repeat(61), image: 'https://evil.example/x.png' }) });
+    assert.equal(res.status, 404);
+    const after = (await get()).user;
+    assert.deepEqual([after.name, after.image ?? null], [before.name, before.image ?? null]);
+  } finally {
+    server.close();
+  }
+});

@@ -144,6 +144,9 @@ export function authOptions(
     secret: config.secret,
     database,
     session: { expiresIn: SESSION.expiresIn, updateAge: SESSION.updateAge, cookieCache: { ...SESSION.cookieCache } },
+    // Better Auth's own update-user takes name and image as sent, skipping the checks of /account/profile and /account/avatar (#139).
+    // The pages use those two routes; the server-side adapter calls do not go through this list.
+    disabledPaths: ['/update-user'],
     // Sign-in is through GitHub, Google, or a passkey registered on /account; there are no passwords.
     emailAndPassword: { enabled: false },
     socialProviders: {
