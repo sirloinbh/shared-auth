@@ -82,10 +82,11 @@ export function alertText(event: SignInEvent, newIp: boolean, newDevice: boolean
 
 /**
  * Returns the listener for sign-in events. A success from an IP or device the user has not used before
- * sends one alert when send is set (null: the alert is off, and sign-ins are only remembered).
+ * sends one alert when send is set (null: the alert is off, and sign-ins are only remembered) and, when
+ * isOwner is given, the user is an owner.
  * The sign-in itself never waits for, or fails with, the alert.
  */
-export function newDeviceWatcher({ store, send, onError, onNew }: { store: SeenStore; send: AlertSender | null; onError: (err: unknown) => void; onNew?: (event: SignInEvent, what: { newIp: boolean; newDevice: boolean }) => void }) {
+export function newDeviceWatcher({ store, send, onError, onNew, isOwner }: { store: SeenStore; send: AlertSender | null; onError: (err: unknown) => void; isOwner?: (userId: string) => Promise<boolean>; onNew?: (event: SignInEvent, what: { newIp: boolean; newDevice: boolean }) => void }) {
   return async (event: SignInEvent): Promise<void> => {
     if (event.outcome !== 'success' || !event.userId) return;
     try {
@@ -93,7 +94,8 @@ export function newDeviceWatcher({ store, send, onError, onNew }: { store: SeenS
       const newIp = event.ip ? await store.remember(event.userId, 'ip', hash('ip', event.ip)) : false;
       const newDevice = device ? await store.remember(event.userId, 'device', hash('device', device)) : false;
       if (newIp || newDevice) onNew?.(event, { newIp, newDevice });
-      if (send && (newIp || newDevice)) await send(alertText(event, newIp, newDevice));
+      // In open mode every sign-up is a new IP and device; only the owner's own sign-ins are worth an alert (#137).
+      if (send && (newIp || newDevice) && (!isOwner || (await isOwner(event.userId)))) await send(alertText(event, newIp, newDevice));
     } catch (err) {
       onError(err);
     }
