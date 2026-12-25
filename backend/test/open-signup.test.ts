@@ -3,7 +3,7 @@ import test from 'node:test';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { notifyUserDeleted } from '../src/app-events.js';
 import { createApp } from '../src/app.js';
-import { type AuthConfig, createAuth, syncRoles } from '../src/auth.js';
+import { type AuthConfig, createAuth, listAllUsers, revokeRemovedUsers, syncRoles } from '../src/auth.js';
 import { newUserProblem, parseAuthMode, roleFor } from '../src/rules.js';
 import { BASE_URL, sessionCookie, signInWithGitHub } from './github.js';
 import { listen } from './listen.js';
@@ -87,6 +87,22 @@ test('on start, users without a role get one from ALLOWED_EMAILS', async () => {
   assert.equal(await syncRoles(auth, config.allowedEmails), 2);
   assert.deepEqual(db.user!.map(roleOf), ['owner', 'user']);
   assert.equal(await syncRoles(auth, config.allowedEmails), 0);
+});
+
+test('on start, roles and sessions are handled for every user, not the first 100', async () => {
+  const db = newDb();
+  const auth = createAuth({ ...config, mode: 'open' }, memoryAdapter(db), async () => 0, () => {});
+  const base = Date.now();
+  for (let i = 0; i < 130; i += 1) {
+    const at = new Date(base + i);
+    db.user!.push({ id: `u${i}`, email: `user${i}@example.net`, name: `User ${i}`, emailVerified: true, createdAt: at, updatedAt: at, role: 'owner' });
+    db.session!.push({ id: `s${i}`, userId: `u${i}`, token: `t${i}`, expiresAt: new Date(base + 1e9), createdAt: at, updatedAt: at });
+  }
+  assert.equal((await listAllUsers(auth)).length, 130);
+  assert.equal(await syncRoles(auth, config.allowedEmails), 130);
+  assert.ok(db.user!.every((u) => roleOf(u) === 'user'));
+  assert.equal(await revokeRemovedUsers(auth, config.allowedEmails), 130);
+  assert.equal(db.session!.length, 0);
 });
 
 /** An app stand-in that records what shared-auth posts to it. */

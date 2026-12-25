@@ -288,6 +288,23 @@ export function createAuth(
   return auth;
 }
 
+const USER_PAGE = 100;
+
+/**
+ * Reads every user, one page at a time. `listUsers()` with no limit gets Better Auth's default of 100
+ * rows, so a table past 100 users would be read only in part. All pages are read before the caller
+ * changes any row, so an update cannot move a row between pages.
+ */
+export async function listAllUsers(auth: Auth) {
+  const { internalAdapter } = await auth.$context;
+  const users = [];
+  for (let offset = 0; ; offset += USER_PAGE) {
+    const page = await internalAdapter.listUsers(USER_PAGE, offset, { field: 'createdAt', direction: 'asc' });
+    users.push(...page);
+    if (page.length < USER_PAGE) return users;
+  }
+}
+
 /**
  * Deletes the sessions of users whose email is no longer in ALLOWED_EMAILS. Run on start: changing
  * ALLOWED_EMAILS needs a restart, so a removed email loses its open sessions with that restart.
@@ -295,7 +312,7 @@ export function createAuth(
  */
 export async function revokeRemovedUsers(auth: Auth, allowedEmails: string[]): Promise<number> {
   const { internalAdapter } = await auth.$context;
-  const removed = (await internalAdapter.listUsers()).filter((u) => !isAllowedEmail(u.email, allowedEmails));
+  const removed = (await listAllUsers(auth)).filter((u) => !isAllowedEmail(u.email, allowedEmails));
   for (const user of removed) await internalAdapter.deleteUserSessions(user.id);
   return removed.length;
 }
@@ -308,7 +325,7 @@ export async function revokeRemovedUsers(auth: Auth, allowedEmails: string[]): P
 export async function syncRoles(auth: Auth, allowedEmails: string[]): Promise<number> {
   const { internalAdapter } = await auth.$context;
   let changed = 0;
-  for (const user of await internalAdapter.listUsers()) {
+  for (const user of await listAllUsers(auth)) {
     const role = roleFor(user.email, allowedEmails);
     if ((user as { role?: string }).role === role) continue;
     await internalAdapter.updateUser(user.id, { role });
