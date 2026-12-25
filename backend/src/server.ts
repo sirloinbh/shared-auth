@@ -5,7 +5,7 @@ import { createApp } from './app.js';
 import { createAuth, revokeRemovedUsers, syncRoles } from './auth.js';
 import { loadConfig } from './config.js';
 import { pgAvatarStore } from './avatar.js';
-import { alertErrorLine, newDeviceWatcher, pgSeenStore } from './new-device.js';
+import { alertErrorLine, newDeviceWatcher, pgSeenStore, pruneSeen } from './new-device.js';
 import { snsConfigFrom, snsSender } from './sns.js';
 import { closeGracefully } from './shutdown.js';
 import { loadLegal, missingLegal } from './legal.js';
@@ -44,6 +44,11 @@ if (changedRoles) console.log(`set the role of ${changedRoles} user(s) from ALLO
 // Only owner-only mode locks users out of the list; in open mode a user outside it is a normal user.
 const revoked = config.mode === 'open' ? 0 : await revokeRemovedUsers(auth, config.allowedEmails);
 if (revoked) console.log(`signed out ${revoked} user(s) no longer in ALLOWED_EMAILS`);
+
+// Sign-in records are kept 12 months (#138): prune on start and then daily, so a long-running process keeps to it.
+const prune = () => pruneSeen(pool).then((n) => n && console.log(`deleted ${n} sign-in record(s) older than 12 months`), (err: unknown) => console.error('pruning sign-in records failed', err));
+void prune();
+setInterval(() => void prune(), 24 * 60 * 60 * 1000).unref();
 
 const server = app.listen(config.port, () => console.log(`auth http://localhost:${config.port}`));
 
