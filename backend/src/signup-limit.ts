@@ -1,5 +1,5 @@
 // Limits on new sign-ups in open mode (#114, project-standards#1326): per client IP per hour and in total per day.
-// Counts are in memory (one API container), so a restart clears them, like Better Auth's own rate limit.
+// Counts are in memory (one API container), so a restart clears them (Better Auth's own rate limit is in the database since #33).
 
 export type SignupLimits = { perIpPerHour: number; perDay: number };
 export type SignupRefusal = 'ip' | 'day';

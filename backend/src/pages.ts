@@ -62,7 +62,7 @@ export const SCRIPT = `for (const b of document.querySelectorAll('button[data-en
 }
 `;
 
-// /assets/pages.js also saves forms (#110): a form with data-endpoint posts its fields as JSON.
+// /assets/forms.js saves forms (#110): a form with data-endpoint posts its fields as JSON.
 export const FORM_SCRIPT = `for (const f of document.querySelectorAll('form[data-endpoint]')) {
   f.addEventListener('submit', async (e) => {
     e.preventDefault();

@@ -52,7 +52,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     next();
   });
 
-  // Before the request log: the Compose healthcheck calls it every 5 seconds (docs/logging.md allows
+  // Before the request log: the Compose healthcheck calls it every 60 seconds (docs/logging.md allows
   // only the health check first).
   app.get('/api/health', async (_req, res) => {
     try {
