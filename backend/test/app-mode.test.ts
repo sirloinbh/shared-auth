@@ -20,9 +20,11 @@ const config: AuthConfig = {
 };
 const CLIENT = { ip: '203.0.113.9', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' };
 
-test('workout-memo and health-log are owner-only; other and unknown apps are open', () => {
+test('workout-memo, health-log and the wiki are owner-only; other and unknown apps are open', () => {
   assert.equal(appMode('workout-memo'), 'owner-only');
   assert.equal(appMode('health-log'), 'owner-only');
+  assert.equal(appMode('wiki'), 'owner-only');
+  assert.equal(returnMode('https://wiki.daysofme.com/course/cache/'), 'owner-only');
   assert.equal(appMode('study-log'), 'open');
   assert.equal(appMode('new-app'), 'open');
   assert.equal(appMode(undefined), 'open');
@@ -47,6 +49,8 @@ test('an outside user gets into an open app and a 403 in an owner-only app; the 
     assert.equal(refused.status, 403);
     assert.deepEqual(await refused.json(), { error: 'owner_only' });
     assert.equal((await check(guest, 'health-log')).status, 403);
+    assert.equal((await check(guest, 'wiki')).status, 403);
+    assert.equal((await check(owner, 'wiki')).status, 200);
     assert.equal((await check(owner, 'workout-memo')).status, 200);
     assert.equal((await check(owner, 'health-log')).status, 200);
 
