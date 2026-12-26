@@ -1,5 +1,5 @@
 // The display names and modes of the daysofme apps, by subdomain. Copied from `displayName`, `service.subdomain` and
-// `auth.mode` (absent means open) in sirloinbh/project-standards registry/projects.json; add a line here when an app is added there.
+// `auth.mode` (absent means open) in sirloinbh/project-standards registry/projects.json (`projects` and `sites`); add a line here when one is added there.
 type AppMode = 'open' | 'owner-only';
 // `sensitive` marks the apps that hold health or body data: they also need the sensitive-data consent (#103).
 const APPS: Record<string, { name: string; mode: AppMode; sensitive?: true }> = {
@@ -15,6 +15,8 @@ const APPS: Record<string, { name: string; mode: AppMode; sensitive?: true }> = 
   'news-digest': { name: 'News Digest', mode: 'open' },
   'home': { name: 'Home', mode: 'open' },
   'job-hunt': { name: 'Job Hunt', mode: 'open' },
+  // A site, not an app (registry `sites`): the private study notes of sirloinbh/develop-skill (#147).
+  'wiki': { name: 'Study Notes Wiki', mode: 'owner-only' },
 };
 
 /** The display name of a registered app, or the subdomain itself for an unknown one. */
