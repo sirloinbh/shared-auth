@@ -11,6 +11,7 @@ import { aboutPage, accountPage, consentPage, FORM_SCRIPT, PASSKEY_SCRIPT, priva
 import { checkProfile } from './profile.js';
 import type { EmitSecurityEvent } from './security-events.js';
 import { createRateLimitEvents, type RateLimitEvents } from './rate-limit-events.js';
+import { CONSENT_LIMIT, createLimiter, type Limiter, PAGE_LIMITS } from './request-limits.js';
 import type { LegalInfo } from './legal.js';
 import { internalRouter } from './suspension.js';
 import { type AvatarStore, checkAvatar, MAX_AVATAR_BYTES, memoryAvatarStore } from './avatar.js';
@@ -101,6 +102,23 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   // Better Auth reads the raw body itself, so it is mounted before any body parser.
   app.all('/api/auth/*splat', toNodeHandler(auth));
 
+
+  // The routes below are outside Better Auth's rate limit. As there, a request from the private network (no X-Real-IP,
+  // which the proxy always sets) is not limited.
+  const tooMany = (req: express.Request, res: express.Response, wait: number) => {
+    rateLimits.hit(req.get('x-real-ip') ?? null, `${req.baseUrl}${req.path}`.replace(/\/$/, ''));
+    res.status(429).set('Retry-After', String(wait)).json({ message: 'Too many requests. Wait a little and try again.' });
+  };
+  const perIp = (limit: Limiter) => (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    const ip = req.get('x-real-ip');
+    const wait = ip ? limit(ip) : 0;
+    if (wait) return void tooMany(req, res, wait);
+    next();
+  };
+  app.use('/account', perIp(createLimiter({ max: PAGE_LIMITS.account })));
+  app.use('/avatars', perIp(createLimiter({ max: PAGE_LIMITS.avatar })));
+  app.use(['/sign-in', '/sign-out', '/consent', '/about', '/terms', '/privacy'], perIp(createLimiter({ max: PAGE_LIMITS.page })));
+  const consentLimit = createLimiter(CONSENT_LIMIT);
 
   const account = `${baseURL}/account`;
   const query = (v: unknown) => (typeof v === 'string' ? v : undefined);
@@ -207,6 +225,8 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     if (typeof req.body?.sensitive !== 'boolean') return res.status(400).json({ message: 'Choose whether to allow sensitive data.' });
     const sensitive: boolean = req.body.sensitive;
     const user = current.user as { id: string; consentVersion?: string | null; sensitiveConsent?: string | null };
+    const wait = consentLimit(user.id);
+    if (wait) return void tooMany(req, res, wait);
     const ctx = await auth.$context;
     const ip = req.get('x-real-ip') ?? null;
     const record = (document: ConsentRow['document']) => ctx.adapter.create({ model: 'consent', data: { userId: user.id, document, version: consentVersion, acceptedAt: new Date(), ip } });
@@ -216,8 +236,8 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     }
     if (sensitive && user.sensitiveConsent !== consentVersion) await record('sensitive');
     if (!sensitive && user.sensitiveConsent) {
-      const open = await ctx.adapter.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: user.id }, { field: 'document', value: 'sensitive' }] });
-      for (const row of open.filter((r) => !r.withdrawnAt)) await ctx.adapter.update({ model: 'consent', where: [{ field: 'id', value: row.id }], update: { withdrawnAt: new Date() } });
+      const open = await ctx.adapter.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: user.id }, { field: 'document', value: 'sensitive' }, { field: 'withdrawnAt', value: null }] });
+      for (const row of open) await ctx.adapter.update({ model: 'consent', where: [{ field: 'id', value: row.id }], update: { withdrawnAt: new Date() } });
     }
     await ctx.internalAdapter.updateUser(user.id, { consentVersion, sensitiveConsent: sensitive ? consentVersion : null });
     securityEvent?.({ type: user.sensitiveConsent && !sensitive ? 'consent.withdrawn' : 'consent.accepted', userId: user.id, ip, userAgent: req.get('user-agent') ?? null, details: { version: consentVersion, sensitive } });

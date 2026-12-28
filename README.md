@@ -74,6 +74,15 @@ Better Auth's rate limit, set in `RATE_LIMIT` in `backend/src/auth.ts` (#37). It
 
 The client IP comes from `X-Real-IP`, which the server's nginx sets to the address it accepted the connection from (project-standards `scripts/lib/proxy.mjs`), replacing any value the client sent. `X-Forwarded-For` is not used, because nginx appends to what the client sent and its first entry can be forged. If the proxy config stops sending `X-Real-IP`, browser requests lose their per-IP count, so keep the two in step.
 
+The routes outside `/api/auth` have their own limits (`backend/src/request-limits.ts`), per client IP and per minute, kept in memory. Over the limit the answer is `429` with `Retry-After`, counted in the same `rate_limit.hit` event. A request without `X-Real-IP` is not limited here either.
+
+| Path | Limit |
+|---|---|
+| `/account` and everything under it | 60 per minute |
+| `/avatars/*` | 120 per minute |
+| `/sign-in`, `/sign-out`, `/consent`, `/about`, `/terms`, `/privacy` | 300 per minute |
+| `POST /account/consent` | also 10 per user per hour |
+
 ## Request logs
 
 Every request except `/api/health` writes one JSON line when it ends (#64, `backend/src/request-log.ts`), the same shape as the apps' managed `requestLog` (project-standards `docs/logging.md`):
