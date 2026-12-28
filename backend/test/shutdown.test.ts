@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { closeGracefully } from '../src/shutdown.js';
+import { createEventSender } from '../src/security-events.js';
+import { closeGracefully, drainEvents } from '../src/shutdown.js';
 import { listen } from './listen.js';
 
 test('closes the server after an idle keep-alive connection and then the pool', async () => {
@@ -36,4 +37,26 @@ test('drops a request that outlives the grace period', async () => {
   await closeGracefully(server, async () => {}, 100);
   assert.ok(Date.now() - started < 1000);
   assert.equal(await pending, 'dropped');
+});
+
+test('a shutdown waits for running alerts and queued events', async () => {
+  const sent: string[] = [];
+  const sender = createEventSender({ url: 'http://x/events', token: 't', fetch: async (_url, init) => (await new Promise((r) => setTimeout(r, 20)), sent.push((JSON.parse(String(init!.body)) as { type: string }).type), new Response('{}', { status: 201 })) });
+  const alerts = new Set<Promise<unknown>>();
+  const alert: Promise<unknown> = new Promise((r) => setTimeout(r, 50)).then(() => sender({ type: 'sign_in.new_device' })).finally(() => alerts.delete(alert));
+  alerts.add(alert);
+  sender({ type: 'sign_in.success' });
+  const lines: string[] = [];
+  await drainEvents({ alerts, sender, log: (l) => lines.push(l) });
+  assert.deepEqual(sent, ['sign_in.success', 'sign_in.new_device']);
+  assert.deepEqual(lines, []);
+});
+
+test('a receiver that does not answer holds a shutdown only for the limit, and what is left is logged', async () => {
+  const sender = createEventSender({ url: 'http://x/events', token: 't', fetch: () => new Promise<Response>(() => {}) });
+  sender({ type: 'sign_in.success' });
+  sender({ type: 'sign_up' });
+  const lines: string[] = [];
+  await drainEvents({ alerts: new Set(), sender, timeoutMs: 50, log: (l) => lines.push(l) });
+  assert.match(lines[0]!, /"event":"shutdown_events_left","events":2/);
 });

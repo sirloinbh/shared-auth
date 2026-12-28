@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { CONTENT_SECURITY_POLICY, createApp } from '../src/app.js';
+import { createRateLimitEvents } from '../src/rate-limit-events.js';
 import { type AuthConfig, createAuth, RATE_LIMIT, revokeRemovedUsers, SESSION } from '../src/auth.js';
 import { listen } from './listen.js';
 
@@ -174,9 +175,9 @@ test('sign-in starts are limited per client IP from X-Real-IP, and going over an
 test('the sign-in count is kept in the database, so a restart does not reset it (#33)', async () => {
   const max = RATE_LIMIT.rules['/sign-in/*'].max;
   const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [] };
-  const boot = (securityEvent?: (e: { type: string }) => void) => {
+  const boot = (rateLimits?: ReturnType<typeof createRateLimitEvents>) => {
     const auth = createAuth(config, memoryAdapter(db), async () => 0, () => {});
-    return createApp(auth, { baseURL: config.baseURL, rootDomain: config.rootDomain, ping: async () => {}, securityEvent: securityEvent as never });
+    return createApp(auth, { baseURL: config.baseURL, rootDomain: config.rootDomain, ping: async () => {}, rateLimits });
   };
   const ip = { 'x-real-ip': '203.0.113.40' };
   await serve(boot(), async (base) => {
@@ -186,12 +187,18 @@ test('the sign-in count is kept in the database, so a restart does not reset it 
   assert.ok(db.rateLimit!.length > 0, 'rate limit rows are written to the database');
   // A new process: new Better Auth instance, same database.
   const events: { type: string }[] = [];
-  await serve(boot((e) => events.push(e)), async (base) => {
+  const rateLimits = createRateLimitEvents((e) => events.push(e));
+  await serve(boot(rateLimits), async (base) => {
     assert.equal(await startSignIn(base, ip), 429);
     assert.equal(await startSignIn(base, { 'x-real-ip': '203.0.113.41' }), 200);
   });
-  assert.deepEqual(events.map((e) => e.type), ['rate_limited']);
-  assert.deepEqual(events[0], { type: 'rate_limited', ip: '203.0.113.40', userAgent: events[0] && (events[0] as { userAgent?: string }).userAgent, details: { path: '/sign-in/social' } });
+  // A burst is one event, sent once per window with the count and the paths.
+  assert.equal(events.length, 0);
+  await serve(boot(rateLimits), async (base) => {
+    for (let i = 0; i < 5; i++) assert.equal(await startSignIn(base, ip), 429);
+  });
+  rateLimits.close();
+  assert.deepEqual(events, [{ type: 'rate_limit.hit', ip: '203.0.113.40', details: { count: 6, window: '60s', topPaths: ['/api/auth/sign-in/social'] } }]);
 });
 
 test('a forged X-Forwarded-For does not move a client to a fresh count', async () => {

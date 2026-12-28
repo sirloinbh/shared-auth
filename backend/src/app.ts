@@ -10,6 +10,7 @@ import { describeDevice } from './devices.js';
 import { aboutPage, accountPage, consentPage, FORM_SCRIPT, PASSKEY_SCRIPT, privacyPage, termsPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
 import { checkProfile } from './profile.js';
 import type { EmitSecurityEvent } from './security-events.js';
+import { createRateLimitEvents, type RateLimitEvents } from './rate-limit-events.js';
 import type { LegalInfo } from './legal.js';
 import { internalRouter } from './suspension.js';
 import { type AvatarStore, checkAvatar, MAX_AVATAR_BYTES, memoryAvatarStore } from './avatar.js';
@@ -41,9 +42,9 @@ export const CONTENT_SECURITY_POLICY = [
 // The browser half of the passkey flow (#54), served from the installed package instead of a CDN.
 const WEBAUTHN_JS = readFileSync(join(dirname(createRequire(import.meta.url).resolve('@simplewebauthn/browser')), '..', 'dist', 'bundle', 'index.umd.min.js'), 'utf8');
 
-export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined; avatars?: AvatarStore | undefined; payments?: PaymentsReader | undefined; donateUrl?: string | undefined };
+export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; rateLimits?: RateLimitEvents | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined; avatars?: AvatarStore | undefined; payments?: PaymentsReader | undefined; donateUrl?: string | undefined };
 
-export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries, avatars = memoryAvatarStore(), payments: paymentsReader, donateUrl }: AppOptions) {
+export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, rateLimits = createRateLimitEvents((event) => securityEvent?.(event)), legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries, avatars = memoryAvatarStore(), payments: paymentsReader, donateUrl }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -85,11 +86,11 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     next();
   });
 
-  // A 429 from Better Auth's rate limit is reported as a security event (#33): facts only, no query string or body.
+  // A 429 from Better Auth's rate limit is counted for the security events (#33): facts only, no query string or body.
   app.use('/api/auth', (req, res, next) => {
-    const path = req.path;
+    const path = `${req.baseUrl}${req.path}`;
     res.on('finish', () => {
-      if (res.statusCode === 429) securityEvent?.({ type: 'rate_limited', ip: req.get('x-real-ip') ?? null, userAgent: req.get('user-agent') ?? null, details: { path } });
+      if (res.statusCode === 429) rateLimits.hit(req.get('x-real-ip') ?? null, path);
     });
     next();
   });

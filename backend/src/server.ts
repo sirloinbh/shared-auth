@@ -7,7 +7,8 @@ import { loadConfig } from './config.js';
 import { pgAvatarStore } from './avatar.js';
 import { alertErrorLine, newDeviceWatcher, pgSeenStore, pruneSeen } from './new-device.js';
 import { snsConfigFrom, snsSender } from './sns.js';
-import { closeGracefully } from './shutdown.js';
+import { closeGracefully, drainEvents } from './shutdown.js';
+import { createRateLimitEvents } from './rate-limit-events.js';
 import { loadLegal, missingLegal } from './legal.js';
 import { createEventSender, signInSecurityEvent } from './security-events.js';
 import { consoleSignInLog } from './signin-log.js';
@@ -30,14 +31,18 @@ const watchDevices = newDeviceWatcher({
   isOwner: async (userId) => (await pool.query<{ role: string | null }>('select role from "user" where id = $1', [userId])).rows[0]?.role === 'owner',
   onNew: (event, what) => securityEvent({ type: 'sign_in.new_device', userId: event.userId, ip: event.ip, userAgent: event.userAgent, details: { provider: event.provider, newIp: what.newIp, newDevice: what.newDevice } }),
 });
+const rateLimits = createRateLimitEvents(securityEvent);
+// The new-device checks still running, so a shutdown can wait for them.
+const alerts = new Set<Promise<unknown>>();
 const auth = createAuth({ ...config, securityEvent }, pool, countUsers, (event) => {
   consoleSignInLog(event);
   securityEvent(signInSecurityEvent(event));
-  void watchDevices(event);
+  const alert = watchDevices(event).finally(() => alerts.delete(alert));
+  alerts.add(alert);
 });
 const legal = loadLegal();
 if (config.mode === 'open' && missingLegal(legal).length) console.warn(`WARNING: AUTH_MODE is open but ${missingLegal(legal).join(', ')} is not set, so the terms and privacy policy show as a draft`);
-const app = createApp(auth, { legal, baseURL: config.baseURL, rootDomain: config.rootDomain, internalToken: config.internalToken, securityEvent, payments: config.paymentsReader, donateUrl: config.donateUrl, avatars: pgAvatarStore(pool), appSummaries: Object.keys(config.summaryApps).length ? createSummaryReader({ apps: config.summaryApps }) : undefined, aiUsage: config.aiUsageUrl ? createAiUsageReader({ url: config.aiUsageUrl }) : undefined, ping: async () => void (await pool.query('select 1')) });
+const app = createApp(auth, { legal, baseURL: config.baseURL, rootDomain: config.rootDomain, internalToken: config.internalToken, securityEvent, rateLimits, payments: config.paymentsReader, donateUrl: config.donateUrl, avatars: pgAvatarStore(pool), appSummaries: Object.keys(config.summaryApps).length ? createSummaryReader({ apps: config.summaryApps }) : undefined, aiUsage: config.aiUsageUrl ? createAiUsageReader({ url: config.aiUsageUrl }) : undefined, ping: async () => void (await pool.query('select 1')) });
 
 console.log(`sign-up mode: ${config.mode}`);
 const changedRoles = await syncRoles(auth, config.allowedEmails);
@@ -55,7 +60,11 @@ const server = app.listen(config.port, () => console.log(`auth http://localhost:
 
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
-    closeGracefully(server, () => pool.end()).then(
+    closeGracefully(server, async () => {
+      rateLimits.close();
+      await drainEvents({ alerts, sender: securityEvent });
+      await pool.end();
+    }).then(
       () => process.exit(0),
       (err: unknown) => {
         console.error('shutdown failed', err);

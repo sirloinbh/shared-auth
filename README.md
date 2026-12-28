@@ -60,7 +60,7 @@ Built on `@better-auth/passkey` 1.7.15 (pinned; it brings `@simplewebauthn/serve
 
 ## Request limits
 
-Better Auth's rate limit, set in `RATE_LIMIT` in `backend/src/auth.ts` (#37). It counts requests to `/api/auth/*` per client IP and path, in the database (`rateLimit` table, created by `dist/migrate.js`; a restart or deploy keeps the counts, #33). Each 429 is sent to shared-security as a `rate_limited` event (IP, user agent, path). Over the limit, the answer is `429` with `X-Retry-After` in seconds.
+Better Auth's rate limit, set in `RATE_LIMIT` in `backend/src/auth.ts` (#37). It counts requests to `/api/auth/*` per client IP and path, in the database (`rateLimit` table, created by `dist/migrate.js`; a restart or deploy keeps the counts, #33). 429s are counted per IP and sent to shared-security as one `rate_limit.hit` event per IP per minute (IP, count, top paths). Over the limit, the answer is `429` with `X-Retry-After` in seconds.
 
 | Path under `/api/auth` | Limit |
 |---|---|
@@ -148,6 +148,7 @@ shared-auth sends security events to shared-security (#112, ADR-0033 section 3, 
 | `sign_in.success`, `sign_in.failed` (`reason`: `not_allowed`, `second_user`, `suspended`, `signup_limited`, `unverified_email`) | Every sign-in outcome (the same one as the `sign_in` log line) |
 | `sign_in.new_device` | A success from an IP or device not seen before |
 | `sign_up` | A new user (`provider`, `role`) |
+| `rate_limit.hit` | 429 answers, one per IP per minute (`count`, `window`, `topPaths`) |
 | `provider.linked`, `provider.unlinked` | An account row is created or deleted (a sign-up also links its first provider) |
 | `passkey.added`, `passkey.removed` | The passkey endpoints succeed |
 | `session.revoked`, `session.revoked_all`, `session.revoked_others`, `session.signed_out` | The matching endpoints succeed |
@@ -156,7 +157,7 @@ shared-auth sends security events to shared-security (#112, ADR-0033 section 3, 
 | `account.deleted` | A user deleted their account |
 
 - Off until `SECURITY_EVENTS_TOKEN` is set (SSM `/sirloinbh/shared-auth/security-events-token`, the same value as the `shared-auth` entry of shared-security's `INTAKE_TOKENS`). `SECURITY_EVENTS_URL` defaults to `http://shared-security-api:3118/events`. The start log says `security events: on` or `off`.
-- Sending never delays or fails a request: events wait in a queue of 100, go out one at a time with a 2 second timeout, a failure writes one `security_event_failed` line, and a full queue drops the new event (`security_event_dropped` with the count).
+- Sending never delays or fails a request: events wait in a queue of 100, go out one at a time with a 2 second timeout, a failure writes one `security_event_failed` line, and in a full queue `rate_limit.hit` events are dropped before other types (`security_event_dropping` when it starts, `security_event_dropped` with the count after). Client text is cut to the intake's limits, and each event carries the time it happened. On shutdown the service waits up to 3 seconds for running new-device checks and the queue, and logs `shutdown_events_left` with what did not go out.
 - **To switch on**, once shared-security is deployed: add the token to SSM and put this container on its Docker network (`shared-security: { name: shared-security, external: true }` under `networks`, and the service joins it, as with `shared-auth` for the apps). `compose.yaml` does not do this yet, because an external network that does not exist stops `docker compose up`.
 
 ## Registry values

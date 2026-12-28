@@ -76,9 +76,8 @@ test('a full queue drops new events and reports the count', async () => {
   for (let i = 0; i < 6; i++) emit({ type: `e.${i}` });
   release();
   await emit.idle();
-  assert.equal(lines.length, 1);
-  assert.match(lines[0]!, /"event":"security_event_dropped"/);
-  assert.match(lines[0]!, /"count":/);
+  assert.deepEqual(lines.map((l) => (JSON.parse(l) as { event: string }).event), ['security_event_dropping', 'security_event_dropped']);
+  assert.match(lines[1]!, /"count":3/);
 });
 
 test('sign-in outcomes become sign_in.success and sign_in.failed with the reason', () => {
@@ -127,4 +126,37 @@ test('each account action produces its event', async () => {
     server.close();
     intake.close();
   }
+});
+
+test('a full queue drops rate-limit events before other types', async () => {
+  const sent: string[] = [];
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const emit = createEventSender({ url: 'http://x/events', token: 't', maxQueue: 2, log: () => {}, fetch: async (_url, init) => (await gate, sent.push((JSON.parse(String(init!.body)) as { type: string }).type), new Response('{}', { status: 201 })) });
+  emit({ type: 'first.in_flight' });
+  emit({ type: 'rate_limit.hit' });
+  emit({ type: 'sign_up' });
+  emit({ type: 'sign_in.success' });
+  emit({ type: 'rate_limit.hit' });
+  assert.equal(emit.pending(), 3);
+  release();
+  await emit.idle();
+  assert.deepEqual(sent, ['first.in_flight', 'sign_up', 'sign_in.success']);
+  assert.equal(emit.pending(), 0);
+});
+
+test('client text is cut to what the intake accepts, and an event keeps the time it happened', async () => {
+  const bodies: { userAgent: string; ip: string; details: { reason: string; n: number }; occurredAt: string }[] = [];
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => (release = r));
+  const emit = createEventSender({ url: 'http://x/events', token: 't', fetch: async (_url, init) => (await gate, bodies.push(JSON.parse(String(init!.body))), new Response('{}', { status: 201 })) });
+  emit({ type: 'a.one' });
+  emit({ type: 'a.two', userAgent: 'u'.repeat(5000), ip: '1'.repeat(200), details: { reason: 'r'.repeat(5000), n: 2 } });
+  const queuedBy = new Date().toISOString();
+  await new Promise((r) => setTimeout(r, 30));
+  release();
+  await emit.idle();
+  const two = bodies[1]!;
+  assert.deepEqual([two.userAgent.length, two.ip.length, two.details.reason.length, two.details.n], [512, 64, 256, 2]);
+  assert.ok(two.occurredAt <= queuedBy, 'the time of the event, not of the send');
 });
