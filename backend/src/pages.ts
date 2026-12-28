@@ -57,7 +57,7 @@ export const SCRIPT = `for (const b of document.querySelectorAll('button[data-en
     const data = await r.json().catch(() => ({}));
     if (r.ok && data.url) location.assign(data.url);
     else if (r.ok && b.dataset.done) location.assign(b.dataset.done);
-    else { b.disabled = false; document.querySelector('#error').textContent = data.message || 'Something went wrong. Try again.'; }
+    else { b.disabled = false; document.querySelector('#error').textContent = data.code === 'SESSION_NOT_FRESH' || data.code === 'SESSION_EXPIRED' ? 'Sign in again: this needs a sign-in from the last day.' : data.message || 'Something went wrong. Try again.'; }
   });
 }
 `;
@@ -294,11 +294,16 @@ export function accountPage(user: AccountUser, { linked, sessions = [], passkeys
   const rows = PROVIDERS.map((p) => {
     const account = linked.find((a) => a.providerId === p.id);
     const action = !account
-      ? button('/api/auth/link-social', { provider: p.id, callbackURL: '/account', errorCallbackURL: '/account' }, `Link ${escape(p.label)}`, { kind: 'small' })
+      ? !canUnlink
+        ? ''
+        : button('/api/auth/link-social', { provider: p.id, callbackURL: '/account', errorCallbackURL: '/account' }, `Link ${escape(p.label)}`, { kind: 'small' })
       : `<span class="badge">Linked</span>${unlinkable && canUnlink ? button('/api/auth/unlink-account', { accountId: account.id }, `Unlink ${escape(p.label)}`, { done: '/account', kind: 'small' }) : ''}`;
     return `<li>${p.mark}<span class="grow">${escape(p.label)}</span>${action}</li>`;
   }).join('\n');
-  const unlinkNote = unlinkable && !canUnlink ? `<p class="hint">To unlink a provider, sign in again first: unlinking needs a sign-in from the last day. ${button('/api/auth/sign-out', {}, 'Sign in again', { done: '/sign-in', kind: 'link' })}</p>` : '';
+  const signInAgain = (label: string) => button('/api/auth/sign-out', {}, label, { done: '/sign-in', kind: 'link' });
+  const linkable = PROVIDERS.some((p) => !linked.some((a) => a.providerId === p.id));
+  const linkNote = linkable && !canUnlink ? `<p class="hint">Linking needs a sign-in from the last day. ${signInAgain('Sign in again to link')}</p>` : '';
+  const unlinkNote = unlinkable && !canUnlink ? `<p class="hint">To unlink a provider, sign in again first: unlinking needs a sign-in from the last day. ${signInAgain('Sign in again')}</p>` : '';
   const isOwner = user.role === 'owner';
   const nav = ACCOUNT_SECTIONS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('\n');
   const consents = user.consentVersion
@@ -308,7 +313,7 @@ export function accountPage(user: AccountUser, { linked, sessions = [], passkeys
       : empty('You have not accepted the terms yet. <a href="/consent">Review and accept</a>');
   const remove = isOwner
     ? ''
-    : section('delete', `<h2>Delete my account</h2>\n<p class="hint">This removes your account and tells every app to delete your data. It cannot be undone.</p>\n${button('/api/auth/delete-user', {}, 'Delete my account', { done: '/sign-in', kind: 'danger', confirm: 'Delete your account and all your data in every app? This cannot be undone.' })}`);
+    : section('delete', `<h2>Delete my account</h2>\n<p class="hint">This removes your account and tells every app to delete your data. It cannot be undone.</p>\n${canUnlink ? button('/api/auth/delete-user', {}, 'Delete my account', { done: '/sign-in', kind: 'danger', confirm: 'Delete your account and all your data in every app? This cannot be undone.' }) : `<p class="hint">Deleting needs a sign-in from the last day. ${signInAgain('Sign in again to delete your account')}</p>`}`);
   return layout(
     'Account',
     `<h1>${escape(user.name ?? user.email)}</h1>
@@ -323,6 +328,7 @@ ${section('sign-in', `<h2>Sign-in methods</h2>
 <ul class="list">
 ${rows}
 </ul>
+${linkNote}
 ${unlinkNote}
 ${passkeyList(passkeys, canUnlink)}`)}
 ${section('sessions', sessions.length ? sessionList(sessions) : '<h2>Active sessions</h2>' + empty('No other sessions.'))}

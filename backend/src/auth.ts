@@ -2,7 +2,7 @@
 // (ADR-0015 in sirloinbh/project-standards).
 import { passkey } from '@better-auth/passkey';
 import { betterAuth, type BetterAuthOptions } from 'better-auth';
-import { APIError, createAuthMiddleware, getIP, isAPIError } from 'better-auth/api';
+import { APIError, createAuthMiddleware, getIP, getSessionFromCtx, isAPIError } from 'better-auth/api';
 import { customSession } from 'better-auth/plugins';
 import type { PlanReader } from './plan-reader.js';
 import { createSignupLimiter, type SignupLimits } from './signup-limit.js';
@@ -98,6 +98,9 @@ export type FindUserEmail = (userId: string) => Promise<string | null>;
 /** True when the user is suspended (#106). */
 export type IsSuspended = (userId: string) => Promise<boolean>;
 
+/** Whether a session is younger than Better Auth's freshAge (seconds; 0 turns the check off). */
+export const isFreshSession = (createdAt: Date | string, freshAge: number) => freshAge === 0 || Date.now() - new Date(createdAt).getTime() < freshAge * 1000;
+
 /** The endpoint context Better Auth passes to a database hook; null outside a request. */
 type HookContext = { path?: string; params?: Record<string, string | undefined>; headers?: Headers; request?: Request } | null | undefined;
 
@@ -183,8 +186,9 @@ export function authOptions(
       },
     },
     account: {
-      // The owner's GitHub and Google emails differ, so the second provider is linked explicitly from /account.
-      accountLinking: { enabled: true, trustedProviders: ['github', 'google'], allowDifferentEmails: true },
+      // The owner's GitHub and Google emails differ, so the second provider is linked explicitly from /account. That is the only
+      // way to add one: a sign-in is never attached to an existing user by matching address, and a link needs a verified email.
+      accountLinking: { enabled: true, disableImplicitLinking: true, allowDifferentEmails: true },
     },
     databaseHooks: {
       user: {
@@ -193,6 +197,11 @@ export function authOptions(
             emit('sign_up', ctx, { userId: user.id, details: { provider: providerOf(ctx), role: (user as { role?: string }).role ?? 'user' } });
           },
           before: async (user, ctx) => {
+            // The email decides the role and who may sign up, so only one the provider verified counts.
+            if (user.emailVerified !== true) {
+              signInLog({ outcome: 'refused_unverified_email', provider: providerOf(ctx), email: maskEmail(user.email), ...client(ctx) });
+              throw refused('email_unverified');
+            }
             // Open sign-up is limited per IP and per day; the owner is never refused (#114).
             if (config.mode === 'open' && signups && roleFor(user.email, config.allowedEmails) !== 'owner') {
               const limit = signups.take(client(ctx).ip);
@@ -239,6 +248,15 @@ export function authOptions(
     },
     // Passkey and session changes are endpoint calls, so they are reported from an after hook on the path (#112).
     hooks: {
+      // Linking adds a lasting way into the account, so it needs a sign-in from the last day, as unlinking does.
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== '/link-social') return;
+        const session = await getSessionFromCtx(ctx);
+        // Without a session the endpoint answers 401 itself.
+        if (session && !isFreshSession(session.session.createdAt, ctx.context.sessionConfig.freshAge)) {
+          throw new APIError('FORBIDDEN', { code: 'SESSION_NOT_FRESH', message: 'Sign in again: this needs a sign-in from the last day.' });
+        }
+      }),
       after: createAuthMiddleware(async (ctx) => {
         if (isAPIError(ctx.context.returned)) return;
         const userId = ctx.context.session?.user.id ?? ctx.context.newSession?.user.id;

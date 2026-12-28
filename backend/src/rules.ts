@@ -43,9 +43,14 @@ export function newUserProblem(email: string | null | undefined, allowed: string
  * Why a sign-in was refused, and the message the sign-in page shows for it. The reason is the error
  * code Better Auth puts in the error callback URL (/sign-in?error=<reason>), so it must stay URL-safe.
  */
+const LINK_FROM_ACCOUNT = 'Sign in with the account you used first, then link this one on the account page.';
+
 export const REFUSALS = {
   not_allowed: 'This account is not allowed to sign in.',
-  second_user: 'Sign in with the account you used first, then link this one on the account page.',
+  second_user: LINK_FROM_ACCOUNT,
+  // Better Auth's own code for a sign-in whose email belongs to a user this provider is not linked to.
+  account_not_linked: LINK_FROM_ACCOUNT,
+  email_unverified: 'This account has no verified email address. Verify it with the provider, then try again.',
   signup_limited: 'Too many new accounts were created just now. Try again in a while.',
   suspended: 'This account is suspended. Contact the owner if you think this is a mistake.',
 } as const;

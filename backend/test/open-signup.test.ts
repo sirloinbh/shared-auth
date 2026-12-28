@@ -146,6 +146,24 @@ test('deleting an account removes the user and tells every app', async () => {
   }
 });
 
+test('a session older than a day cannot delete the account, and the page offers a new sign-in', async () => {
+  const db = newDb();
+  const auth = createAuth({ ...config, mode: 'open' }, memoryAdapter(db), async () => db.user!.length, () => {});
+  const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {} }));
+  try {
+    const cookie = sessionCookie(await signInWithGitHub(base, { id: 9, email: 'guest9@example.net' }, CLIENT));
+    (db.session as { createdAt: Date }[])[0]!.createdAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    const r = await fetch(`${base}/api/auth/delete-user`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE_URL, cookie }, body: '{}' });
+    assert.equal(r.status, 400);
+    assert.equal(db.user!.length, 1);
+    const page = await (await fetch(`${base}/account`, { headers: { cookie } })).text();
+    assert.doesNotMatch(page, /api\/auth\/delete-user/);
+    assert.match(page, />Sign in again to delete your account<\/button>/);
+  } finally {
+    server.close();
+  }
+});
+
 test('the owner account cannot be deleted', async () => {
   const db = newDb();
   const auth = createAuth({ ...config, mode: 'open' }, memoryAdapter(db), async () => db.user!.length, () => {});
