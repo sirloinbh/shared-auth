@@ -5,6 +5,7 @@ import pg from 'pg';
 import { authOptions } from './auth.js';
 import { loadConfig } from './config.js';
 import { AVATAR_TABLE_SQL } from './avatar.js';
+import { CLEAR_PROVIDER_TOKENS_SQL } from './provider-tokens.js';
 import { pruneSeen, SEEN_FK_SQL, SEEN_TABLE_SQL } from './new-device.js';
 
 const config = loadConfig();
@@ -18,6 +19,8 @@ try {
   await pruneSeen(pool);
   // Uploaded profile images (#1649).
   await pool.query(AVATAR_TABLE_SQL);
+  const cleared = await pool.query(CLEAR_PROVIDER_TOKENS_SQL);
+  console.log(`migrate: provider tokens cleared from ${cleared.rowCount ?? 0} accounts`);
   console.log(`migrate: ${toBeCreated.length} tables created, ${toBeAdded.length} tables changed`);
 } finally {
   await pool.end();
