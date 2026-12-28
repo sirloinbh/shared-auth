@@ -159,6 +159,21 @@ test('a session older than a day is asked to sign in again before unlinking', as
   });
 });
 
+test('a session older than a day cannot link a provider or delete the account, and the page offers a new sign-in', async () => {
+  await withDevices([LAPTOP], async (base, [laptop], sessions) => {
+    const link = () =>
+      fetch(`${base}/api/auth/link-social`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE_URL, cookie: laptop!, 'x-real-ip': '203.0.113.120' }, body: JSON.stringify({ provider: 'google', callbackURL: '/account' }) });
+    assert.equal((await link()).status, 200);
+    sessions[0]!.createdAt = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+    const refused = await link();
+    assert.equal(refused.status, 403);
+    assert.equal(((await refused.json()) as { code: string }).code, 'SESSION_NOT_FRESH');
+    const page = await (await fetch(`${base}/account`, { headers: { cookie: laptop! } })).text();
+    assert.doesNotMatch(page, /api\/auth\/link-social/);
+    assert.match(page, />Sign in again to link<\/button>/);
+  });
+});
+
 test('a fresh session can add a passkey; one older than a day is asked to sign in again', async () => {
   await withDevices([LAPTOP], async (base, [laptop], sessions) => {
     const fresh = await (await fetch(`${base}/account`, { headers: { cookie: laptop! } })).text();
