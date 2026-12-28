@@ -1,5 +1,5 @@
 // A profile image uploaded in the account center (#1649). PNG or JPEG up to 1 MB, checked by its first bytes and its size in
-// pixels; it is not re-encoded (no image library), so it is only ever served with a fixed content type, nosniff and the strict CSP.
+// pixels, stored without its metadata (image-metadata.ts); it is not re-encoded (no image library), so it is only ever served with a fixed content type, nosniff and the strict CSP.
 import type pg from 'pg';
 
 export const MAX_AVATAR_BYTES = 1_048_576;
