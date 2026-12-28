@@ -42,9 +42,9 @@ test('the sign-in page offers GitHub and Google and never returns to a foreign s
     assert.match(page, /Continue with GitHub/);
     assert.match(page, /Continue with Google/);
     assert.doesNotMatch(page, /evil\.com/);
-    assert.match(page, /https:\/\/auth\.daysofme\.com\/account|http:\/\/localhost:3110\/account/);
+    assert.ok(page.includes(encodeURIComponent(`${config.baseURL}/account`)));
     const app = await (await fetch(`${base}/sign-in?returnTo=${encodeURIComponent('https://workout-memo.daysofme.com/logs')}`)).text();
-    assert.match(app, /workout-memo\.daysofme\.com\/logs/);
+    assert.ok(app.includes(encodeURIComponent('https://workout-memo.daysofme.com/logs')));
     assert.match(app, /to continue to <strong>FORM · My Workout Log<\/strong>/);
   });
 });

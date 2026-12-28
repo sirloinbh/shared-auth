@@ -63,7 +63,7 @@ test('the role reaches the session and cannot be set by a request', async () => 
   const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {} }));
   try {
     const cookie = sessionCookie(await signInWithGitHub(base, { id: 7, email: 'guest@example.net' }, CLIENT));
-    const get = async () => (await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie } })).json()) as { user: { id: string; role: string } };
+    const get = async () => (await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie, 'x-real-ip': '203.0.113.200' } })).json()) as { user: { id: string; role: string } };
     assert.equal((await get()).user.role, 'user');
     const before = await get();
     assert.equal((before.user as { plan?: string }).plan, 'free');
@@ -128,7 +128,7 @@ test('deleting an account removes the user and tells every app', async () => {
   const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {} }));
   try {
     const cookie = sessionCookie(await signInWithGitHub(base, { id: 7, email: 'guest@example.net' }, CLIENT));
-    const userId = ((await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie } })).json()) as { user: { id: string } }).user.id;
+    const userId = ((await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie, 'x-real-ip': '203.0.113.200' } })).json()) as { user: { id: string } }).user.id;
     const r = await fetch(`${base}/api/auth/delete-user`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE_URL, cookie }, body: '{}' });
     assert.equal(r.status, 200);
     assert.equal(db.user!.length, 0);
@@ -173,7 +173,7 @@ test('Better Auth\'s update-user is disabled, so name and image cannot skip the 
   const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {} }));
   try {
     const cookie = sessionCookie(await signInWithGitHub(base, { id: 8, email: 'guest8@example.net' }, CLIENT));
-    const get = async () => (await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie } })).json()) as { user: { name: string; image?: string | null } };
+    const get = async () => (await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie, 'x-real-ip': '203.0.113.200' } })).json()) as { user: { name: string; image?: string | null } };
     const before = (await get()).user;
     const res = await fetch(`${base}/api/auth/update-user`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE_URL, cookie }, body: JSON.stringify({ name: 'x'.repeat(61), image: 'https://evil.example/x.png' }) });
     assert.equal(res.status, 404);

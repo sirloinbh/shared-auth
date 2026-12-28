@@ -18,7 +18,7 @@ export function fakeGitHub(account: { id: number; email: string }) {
 }
 
 /** Starts a GitHub sign-in and follows the callback as GitHub would send the browser back. */
-export async function signInWithGitHub(base: string, account: { id: number; email: string }, client: { ip: string; userAgent: string; requestId?: string }) {
+export async function signInWithGitHub(base: string, account: { id: number; email: string }, client: { ip: string; userAgent: string; requestId?: string }, callbackURL = '/account') {
   const restore = fakeGitHub(account);
   try {
     // Like a browser behind nginx, both requests carry the client's address (rate limits count per IP).
@@ -26,7 +26,7 @@ export async function signInWithGitHub(base: string, account: { id: number; emai
     const start = await fetch(`${base}/api/auth/sign-in/social`, {
       method: 'POST',
       headers: { 'content-type': 'application/json', origin: BASE_URL, ...via },
-      body: JSON.stringify({ provider: 'github', callbackURL: '/account', errorCallbackURL: '/sign-in' }),
+      body: JSON.stringify({ provider: 'github', callbackURL, errorCallbackURL: '/sign-in' }),
     });
     const state = new URL(((await start.json()) as { url: string }).url).searchParams.get('state')!;
     const cookie = start.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');

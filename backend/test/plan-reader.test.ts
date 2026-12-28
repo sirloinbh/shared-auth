@@ -62,7 +62,7 @@ test('the session shows the plan from billing, and free when billing is down', a
   const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {} }));
   try {
     const cookie = sessionCookie(await signInWithGitHub(base, { id: 9, email: 'guest@example.net' }, { ip: '203.0.113.9', userAgent: 'Mozilla/5.0' }));
-    const plan = async () => ((await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie } })).json()) as { user: { plan: string } }).user.plan;
+    const plan = async () => ((await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie, 'x-real-ip': '203.0.113.200' } })).json()) as { user: { plan: string } }).user.plan;
     assert.equal(await plan(), 'donor');
     billing = 'down';
     clock = 20_000;

@@ -5,7 +5,7 @@ import express from 'express';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { appMode, appSensitive, returnMode, returnName } from './apps.js';
 import { CONSENT_VERSION, type ConsentRow, gateProblem } from './consent.js';
-import type { Auth } from './auth.js';
+import { type Auth, CLIENT_IP_HEADER } from './auth.js';
 import { describeDevice } from './devices.js';
 import { aboutPage, accountPage, consentPage, FORM_SCRIPT, PASSKEY_SCRIPT, privacyPage, termsPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
 import { checkProfile } from './profile.js';
@@ -69,15 +69,18 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   // Suspend and restore, for shared-security only (#106): private network and a service token.
   app.use('/internal', internalRouter(auth, internalToken, undefined, securityEvent));
 
-  // An app's session check names the app in X-Sirloinbh-App (@sirloinbh/auth-client). Before Better Auth answers it,
+  // A session check from the private network (no X-Real-IP, which the public proxy always sets) is gated here; a request
+  // through the proxy is a browser's and goes straight to Better Auth and its rate limit. An app's check names the app in
+  // X-Sirloinbh-App (@sirloinbh/auth-client). Before Better Auth answers it,
   // the gate refuses (403) a signed-in user the app must not serve: a non-owner for an owner-only app (#101), a user
   // who has not accepted the current terms (#103), or one without the sensitive-data consent for an app with health
-  // data. Checks without the header, including a browser's, go to Better Auth as before.
+  // data. A check without the name gets the consent check too, and is logged so its caller can be found.
   app.get('/api/auth/get-session', async (req, res, next) => {
+    if (req.get(CLIENT_IP_HEADER)) return next();
     const name = req.get('x-sirloinbh-app');
-    if (!name) return next();
     const current = await auth.api.getSession({ headers: fromNodeHeaders(req.headers) });
     if (!current) return next();
+    if (!name) console.log(JSON.stringify({ time: new Date().toISOString(), level: 'info', event: 'session_check_without_app', requestId: req.get('x-request-id') }));
     const user = current.user as { role?: string | null; consentVersion?: string | null; sensitiveConsent?: string | null };
     if (appMode(name) === 'owner-only' && user.role !== 'owner') return void res.status(403).json({ error: 'owner_only' });
     const problem = gateProblem(user, { sensitive: appSensitive(name) }, consentVersion);
@@ -120,7 +123,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
       if (returnMode(returnTo) === 'owner-only' && (current.user as { role?: string }).role !== 'owner') return res.status(403).type('html').send(privateAppPage({ appName: returnName(returnTo, baseURL) }));
       return res.redirect(303, returnTo);
     }
-    res.type('html').send(signInPage({ returnTo, appName: returnName(returnTo, baseURL), error: refusalMessage(query(req.query.error)) }));
+    res.type('html').send(signInPage({ baseURL, returnTo, appName: returnName(returnTo, baseURL), error: refusalMessage(query(req.query.error)) }));
   });
 
   app.get('/account', async (req, res) => {
