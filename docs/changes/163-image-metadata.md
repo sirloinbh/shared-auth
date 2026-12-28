@@ -7,4 +7,4 @@
 
 Decision on orientation: the EXIF of a JPEG is replaced by one that holds only the orientation (none when the photo is
 upright), so phone photos are not shown on their side. The colour profile and Adobe's colour marker are kept, because
-the image needs them to show its colours. Images already stored are rewritten by a separate change.
+the image needs them to show its colours. `backend/src/migrate.ts` rewrites the images already stored (`backend/src/avatar-rewrite.ts`). This changes existing rows.
