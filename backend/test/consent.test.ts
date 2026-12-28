@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { createApp } from '../src/app.js';
-import { type AuthConfig, createAuth } from '../src/auth.js';
+import { type AuthConfig, createAuth, RATE_LIMIT } from '../src/auth.js';
 import { CONSENT_VERSION, gateProblem } from '../src/consent.js';
 import { BASE_URL, sessionCookie, signInWithGitHub } from './github.js';
 import { listen } from './listen.js';
@@ -46,8 +46,14 @@ test('a new user cannot pass an app check before consenting; raising the version
     assert.equal(refused.status, 403);
     assert.deepEqual(await refused.json(), { error: 'consent_required' });
     assert.equal((await check(first.base, owner)).status, 200, 'the owner is exempt');
-    // Without the header (a browser) the session is still returned.
-    assert.equal((await fetch(`${first.base}/api/auth/get-session`, { headers: { cookie } })).status, 200);
+    // A browser's request (through the proxy) is not gated; a check from the private network without a name is.
+    assert.equal((await fetch(`${first.base}/api/auth/get-session`, { headers: { cookie, 'x-real-ip': '198.51.100.6' } })).status, 200);
+    const unnamed = await fetch(`${first.base}/api/auth/get-session`, { headers: { cookie } });
+    assert.equal(unnamed.status, 403);
+    assert.deepEqual(await unnamed.json(), { error: 'consent_required' });
+    assert.equal((await fetch(`${first.base}/api/auth/get-session`, { headers: { cookie: owner } })).status, 200);
+    // Without a session there is nothing to gate.
+    assert.equal((await fetch(`${first.base}/api/auth/get-session`)).status, 200);
 
     // The sign-in page sends a signed-in user without consent to the consent page.
     const signIn = await fetch(`${first.base}/sign-in?returnTo=${encodeURIComponent('https://study-log.daysofme.com/')}`, { headers: { cookie }, redirect: 'manual' });
@@ -88,5 +94,45 @@ test('a new user cannot pass an app check before consenting; raising the version
   } finally {
     first.server.close();
     next.server.close();
+  }
+});
+
+test('a first sign-in comes back through /sign-in, which sends the new user to the consent page', async () => {
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] };
+  const auth = createAuth(config, memoryAdapter(db), async () => db.user!.length, () => {});
+  const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {} }));
+  try {
+    const app = 'https://study-log.daysofme.com/notes?q=it\'s(1)!';
+    const page = await (await fetch(`${base}/sign-in?returnTo=${encodeURIComponent(app)}`)).text();
+    const body = JSON.parse(page.match(/data-body="([^"]+)"/)![1]!.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)))) as { callbackURL: string };
+    assert.ok(body.callbackURL.startsWith(`${BASE_URL}/sign-in?returnTo=`));
+    assert.match(page, /data-passkey="sign-in" data-done="[^"]*\/sign-in\?returnTo=/);
+
+    const callback = await signInWithGitHub(base, { id: 21, email: 'new@example.net' }, { ...CLIENT, ip: '203.0.113.130' }, body.callbackURL);
+    assert.equal(callback.headers.get('location'), body.callbackURL);
+    const next = await fetch(`${base}${new URL(body.callbackURL).pathname}${new URL(body.callbackURL).search}`, { headers: { cookie: sessionCookie(callback) }, redirect: 'manual' });
+    assert.match(next.headers.get('location') ?? '', /^\/consent\?returnTo=/);
+
+    // The owner goes straight on to the app.
+    const owner = await signInWithGitHub(base, { id: 1, email: 'owner@example.com' }, { ...CLIENT, ip: '203.0.113.131' }, body.callbackURL);
+    const on = await fetch(`${base}${new URL(body.callbackURL).pathname}${new URL(body.callbackURL).search}`, { headers: { cookie: sessionCookie(owner) }, redirect: 'manual' });
+    assert.equal(on.status, 303);
+    assert.equal(on.headers.get('location'), new URL(app).toString());
+  } finally {
+    server.close();
+  }
+});
+
+test('a public request that names an app is rate limited like any other', async () => {
+  const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] };
+  const auth = createAuth(config, memoryAdapter(db), async () => db.user!.length, () => {});
+  const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {} }));
+  try {
+    const cookie = sessionCookie(await signInWithGitHub(base, { id: 22, email: 'guest22@example.net' }, { ...CLIENT, ip: '203.0.113.132' }));
+    const check = () => fetch(`${base}/api/auth/get-session`, { headers: { cookie, 'x-sirloinbh-app': 'study-log', 'x-real-ip': '203.0.113.133' } }).then((r) => r.status);
+    for (let i = 0; i < RATE_LIMIT.max; i++) assert.equal(await check(), 200, `request ${i + 1}`);
+    assert.equal(await check(), 429);
+  } finally {
+    server.close();
   }
 });

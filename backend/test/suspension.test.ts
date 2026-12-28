@@ -35,7 +35,7 @@ test('a suspended user loses every session, cannot sign in until restored, and t
     const cookie = sessionCookie(await signInWithGitHub(base, { id: 7, email: 'guest@example.net' }, CLIENT));
     const ownerCookie = sessionCookie(await signInWithGitHub(base, { id: 1, email: 'owner@example.com' }, { ...CLIENT, ip: '203.0.113.10' }));
     const [owner, guest] = [db.user!.find((u) => (u as { role: string }).role === 'owner') as { id: string }, db.user!.find((u) => (u as { role: string }).role === 'user') as { id: string }];
-    const me = (c: string) => fetch(`${base}/api/auth/get-session`, { headers: { cookie: c } });
+    const me = (c: string) => fetch(`${base}/api/auth/get-session`, { headers: { cookie: c, 'x-real-ip': '203.0.113.200' } });
     assert.equal((await me(cookie)).status, 200);
 
     assert.equal((await call(base, `${owner.id}/suspend`, { body: { reason: 'x' } })).status, 409);

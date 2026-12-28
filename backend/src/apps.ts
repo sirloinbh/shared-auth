@@ -19,8 +19,11 @@ const APPS: Record<string, { name: string; mode: AppMode; sensitive?: true }> = 
   'wiki': { name: 'Study Notes Wiki', mode: 'owner-only' },
 };
 
-/** The display name of a registered app, or the subdomain itself for an unknown one. */
-export const appName = (app: string): string => APPS[app]?.name ?? app;
+// Shared services that check sessions under their own name. They are not apps of the registry's list above, and are open.
+const SERVICES: Record<string, string> = { ai: 'AI', billing: 'Billing' };
+
+/** The display name of a registered app or service, or the subdomain itself for an unknown one. */
+export const appName = (app: string): string => APPS[app]?.name ?? SERVICES[app] ?? app;
 
 /** The mode of a registered app (its `auth.mode`); an unknown name is open, as in the registry. */
 export const appMode = (app: string | undefined): AppMode => APPS[app ?? '']?.mode ?? 'open';
@@ -49,5 +52,6 @@ export function returnName(returnTo: string, ownOrigin: string): string {
     return 'your account';
   }
   if (url.origin === new URL(ownOrigin).origin) return 'your account';
-  return APPS[url.hostname.split('.')[0] ?? '']?.name ?? url.hostname;
+  const sub = url.hostname.split('.')[0] ?? '';
+  return APPS[sub]?.name ?? SERVICES[sub] ?? url.hostname;
 }

@@ -128,9 +128,12 @@ const passkeyButton = (flow: 'register' | 'sign-in', done: string, content: stri
 const button = (endpoint: string, body: object, content: string, { done, kind = 'outline', confirm }: { done?: string; kind?: 'outline' | 'primary' | 'small' | 'link' | 'danger'; confirm?: string } = {}) =>
   `<button type="button" class="${kind}" data-endpoint="${endpoint}" data-body="${escape(JSON.stringify(body))}"${done ? ` data-done="${escape(done)}"` : ''}${confirm ? ` data-confirm="${escape(confirm)}"` : ''}>${content}</button>`;
 
-export function signInPage({ returnTo, appName, error }: { returnTo: string; appName: string; error?: string }): string {
+export function signInPage({ baseURL, returnTo, appName, error }: { baseURL: string; returnTo: string; appName: string; error?: string }): string {
+  // A sign-in comes back here first, so the consent and owner-only checks of /sign-in run before the app is opened.
+  // Absolute: Better Auth accepts only some characters in a relative callback address.
+  const done = `${baseURL}/sign-in?returnTo=${encodeURIComponent(returnTo)}`;
   const buttons = PROVIDERS.map((p) =>
-    button('/api/auth/sign-in/social', { provider: p.id, callbackURL: returnTo, errorCallbackURL: `/sign-in?returnTo=${encodeURIComponent(returnTo)}` }, `${p.mark}<span>Continue with ${escape(p.label)}</span>`),
+    button('/api/auth/sign-in/social', { provider: p.id, callbackURL: done, errorCallbackURL: `/sign-in?returnTo=${encodeURIComponent(returnTo)}` }, `${p.mark}<span>Continue with ${escape(p.label)}</span>`),
   ).join('\n');
   return layout(
     'Sign in',
@@ -138,7 +141,7 @@ export function signInPage({ returnTo, appName, error }: { returnTo: string; app
 <p class="lead">to continue to <strong>${escape(appName)}</strong></p>
 <div class="stack">
 ${buttons}
-${passkeyButton('sign-in', returnTo, `${KEY_MARK}<span>Sign in with a passkey</span>`)}
+${passkeyButton('sign-in', done, `${KEY_MARK}<span>Sign in with a passkey</span>`)}
 </div>`,
     `After you sign in, you return to ${escape(appName)}. One sign-in works for every daysofme app.`,
     error,

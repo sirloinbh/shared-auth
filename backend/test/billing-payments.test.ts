@@ -61,7 +61,7 @@ test('the account page and the export read payments for the signed-in user only'
   const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {}, payments, donateUrl: 'https://billing.example/donate' }));
   try {
     const cookie = sessionCookie(await signInWithGitHub(base, { id: 3, email: 'guest@example.net' }, { ip: '203.0.113.9', userAgent: 'Mozilla/5.0' }));
-    const userId = ((await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie } })).json()) as { user: { id: string } }).user.id;
+    const userId = ((await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie, 'x-real-ip': '203.0.113.200' } })).json()) as { user: { id: string } }).user.id;
     const page = await (await fetch(`${base}/account`, { headers: { cookie } })).text();
     assert.match(page, /Donation 5,000 KRW/);
     assert.match(page, /Make a donation/);

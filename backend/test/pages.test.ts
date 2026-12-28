@@ -8,7 +8,7 @@ const own = 'https://auth.daysofme.com';
 const app = 'https://workout-memo.daysofme.com/logs';
 
 const pages = {
-  'sign-in': signInPage({ returnTo: app, appName: 'FORM · My Workout Log' }),
+  'sign-in': signInPage({ baseURL: 'https://auth.daysofme.com', returnTo: app, appName: 'FORM · My Workout Log' }),
   account: accountPage({ name: 'Owner', email: 'owner@example.com' }, { linked: [{ id: 'a1', providerId: 'github' }] }),
   'sign-out': signOutPage({ returnTo: app, appName: 'FORM · My Workout Log' }),
 };
@@ -51,7 +51,7 @@ test('the passkey sign-in button carries the key mark in the text color and keep
 });
 
 test('the sign-in page escapes the app name and shows the error inside the card', () => {
-  const page = signInPage({ returnTo: own, appName: '<b>x</b>', error: 'Refused <now>' });
+  const page = signInPage({ baseURL: 'https://auth.daysofme.com', returnTo: own, appName: '<b>x</b>', error: 'Refused <now>' });
   assert.doesNotMatch(page, /<b>x<\/b>/);
   assert.match(page, /<p id="error" class="error" role="alert">Refused &#60;now&#62;<\/p>/);
 });

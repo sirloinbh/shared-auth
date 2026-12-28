@@ -35,7 +35,7 @@ test('a profile change shows in the next session check, and the route guards hol
   const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {} }));
   try {
     const cookie = sessionCookie(await signInWithGitHub(base, { id: 7, email: 'guest@example.net' }, CLIENT));
-    const get = async () => ((await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie } })).json()) as { user: { name: string; timeZone: string; locale: string; role: string } }).user;
+    const get = async () => ((await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie, 'x-real-ip': '203.0.113.200' } })).json()) as { user: { name: string; timeZone: string; locale: string; role: string } }).user;
     const first = await get();
     assert.deepEqual([first.timeZone, first.locale], ['Asia/Seoul', 'ko']);
     const save = (body: unknown, c = cookie, origin: string | null = BASE_URL) => fetch(`${base}/account/profile`, { method: 'POST', headers: { 'content-type': 'application/json', ...(c ? { cookie: c } : {}), ...(origin ? { origin } : {}) }, body: JSON.stringify(body) });
