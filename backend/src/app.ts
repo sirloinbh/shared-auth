@@ -5,7 +5,7 @@ import express from 'express';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { appMode, appSensitive, returnMode, returnName } from './apps.js';
 import { CONSENT_VERSION, type ConsentRow, gateProblem } from './consent.js';
-import type { Auth } from './auth.js';
+import { type Auth, isFreshSession } from './auth.js';
 import { describeDevice } from './devices.js';
 import { aboutPage, accountPage, consentPage, FORM_SCRIPT, PASSKEY_SCRIPT, privacyPage, termsPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
 import { checkProfile } from './profile.js';
@@ -131,9 +131,8 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const sessions: SessionRow[] = (await activeSessions(current.user.id))
       .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
       .map((s) => ({ id: s.id, current: s.id === current.session.id, device: describeDevice(s.userAgent), ip: s.ipAddress ?? null, createdAt: s.createdAt, lastUsedAt: s.updatedAt }));
-    // Better Auth's unlink-account needs a session younger than freshAge (#43).
-    const { freshAge } = (await auth.$context).sessionConfig;
-    const canUnlink = freshAge === 0 || Date.now() - new Date(current.session.createdAt).getTime() < freshAge * 1000;
+    // Linking, unlinking and deleting need a session younger than freshAge (#43).
+    const canUnlink = isFreshSession(current.session.createdAt, (await auth.$context).sessionConfig.freshAge);
     const passkeys = await (await auth.$context).adapter.findMany<PasskeyRow>({ model: 'passkey', where: [{ field: 'userId', value: current.user.id }] });
     const [usage, appUsage, payments] = await Promise.all([aiUsage ? aiUsage(req.headers.cookie) : undefined, appSummaries ? appSummaries(current.user.id) : undefined, paymentsReader ? paymentsReader(current.user.id) : undefined]);
     res.type('html').send(
