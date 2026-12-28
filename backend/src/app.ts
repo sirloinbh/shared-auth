@@ -16,6 +16,7 @@ import { type AvatarStore, checkAvatar, MAX_AVATAR_BYTES, memoryAvatarStore } fr
 import type { AiUsageReader } from './ai-usage.js';
 import type { PaymentsReader } from './billing-payments.js';
 import type { AppSummariesReader } from './app-summaries.js';
+import { stripMetadata } from './image-metadata.js';
 import { requestLog } from './request-log.js';
 import { renewSessionCookie } from './session-cookie.js';
 import { linkErrorMessage, refusalMessage, safeReturnTo } from './rules.js';
@@ -232,7 +233,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     res.json({ status: true });
   });
 
-  // Uploads the profile image (#1649): the raw PNG or JPEG as the body. It is checked by its first bytes and size, stored as it is,
+  // Uploads the profile image (#1649): the raw PNG or JPEG as the body. It is checked by its first bytes and size, stored without its metadata,
   // and `image` becomes this service's /avatars URL with a version, so apps and browsers fetch the new file at once.
   app.post('/account/avatar', express.raw({ type: () => true, limit: MAX_AVATAR_BYTES }), async (req, res) => {
     if (req.get('origin') !== new URL(baseURL).origin) return res.status(403).json({ message: 'This request did not come from the account page.' });
@@ -242,7 +243,10 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const file = Buffer.isBuffer(req.body) ? Buffer.from(req.body) : Buffer.alloc(0);
     const checked = checkAvatar(file);
     if ('problem' in checked) return res.status(400).json({ message: checked.problem });
-    await avatars.put(current.user.id, checked.contentType, file);
+    // Camera metadata (position, time, device) is removed before the image becomes public (#163).
+    const image = stripMetadata(checked.contentType, file);
+    if (!image) return res.status(400).json({ message: 'That image file looks damaged.' });
+    await avatars.put(current.user.id, checked.contentType, image);
     await (await auth.$context).internalAdapter.updateUser(current.user.id, { image: `${baseURL.replace(/\/+$/, '')}/avatars/${encodeURIComponent(current.user.id)}?v=${Date.now()}` });
     res.json({ status: true });
   });
