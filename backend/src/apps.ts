@@ -1,23 +1,8 @@
-// The display names and modes of the daysofme apps, by subdomain. Copied from `displayName`, `service.subdomain` and
-// `auth.mode` (absent means open) in sirloinbh/project-standards registry/projects.json (`projects` and `sites`); add a line here when one is added there.
+// The daysofme apps, by subdomain. The list (display name, mode, sensitive) is generated from the registry in
+// sirloinbh/project-standards; `sensitive` apps hold health or body data and also need the sensitive-data consent (#103).
+import { APPS } from './apps.generated.js';
+
 type AppMode = 'open' | 'owner-only';
-// `sensitive` marks the apps that hold health or body data: they also need the sensitive-data consent (#103).
-const APPS: Record<string, { name: string; mode: AppMode; sensitive?: true }> = {
-  'workout-memo': { name: 'FORM · My Workout Log', mode: 'owner-only', sensitive: true },
-  'study-log': { name: 'Study Log', mode: 'open' },
-  'health-log': { name: 'Diet, Sleep and Health Log', mode: 'owner-only', sensitive: true },
-  'life-journal': { name: 'Life Journal', mode: 'open' },
-  'money-ledger': { name: 'Ledger, Assets, Mock Trading', mode: 'open' },
-  'cert-manager': { name: 'Cert Manager', mode: 'open' },
-  'plan-routine': { name: 'Plan · Practice · Routine · Feedback', mode: 'open' },
-  'dev-career-portfolio': { name: 'Dev Career Portfolio', mode: 'open' },
-  'mock-trading': { name: 'Mock Trading', mode: 'open' },
-  'news-digest': { name: 'News Digest', mode: 'open' },
-  'home': { name: 'Home', mode: 'open' },
-  'job-hunt': { name: 'Job Hunt', mode: 'open' },
-  // A site, not an app (registry `sites`): the private study notes of sirloinbh/develop-skill (#147).
-  'wiki': { name: 'Study Notes Wiki', mode: 'owner-only' },
-};
 
 // Shared services that check sessions under their own name. They are not apps of the registry's list above, and are open.
 const SERVICES: Record<string, string> = { ai: 'AI', billing: 'Billing' };
