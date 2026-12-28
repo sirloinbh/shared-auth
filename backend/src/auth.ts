@@ -85,6 +85,9 @@ export const RATE_LIMIT = {
 const internalSessionCheck = (request: Request, rule: { window: number; max: number }) =>
   request.headers.get(CLIENT_IP_HEADER) ? rule : (false as const);
 
+/** Undefined is left out of an insert and of an update, so a token is never written (#161). */
+const NO_PROVIDER_TOKENS = { accessToken: undefined, refreshToken: undefined, idToken: undefined };
+
 /**
  * A refusal from a hook. The OAuth callback redirects to the errorCallbackURL only when the error has a
  * code (without one the browser would get a bare 403), and puts the code in it: /sign-in?error=<reason>.
@@ -221,7 +224,9 @@ export function authOptions(
         },
       },
       account: {
-        create: { after: async (account, ctx) => void emit('provider.linked', ctx, { userId: account.userId, details: { provider: account.providerId } }) },
+        // The service only needs the provider account ID, so the provider's tokens are not stored (#161).
+        create: { before: async () => ({ data: NO_PROVIDER_TOKENS }), after: async (account, ctx) => void emit('provider.linked', ctx, { userId: account.userId, details: { provider: account.providerId } }) },
+        update: { before: async () => ({ data: NO_PROVIDER_TOKENS }) },
         delete: { after: async (account, ctx) => void (account && emit('provider.unlinked', ctx, { userId: account.userId, details: { provider: account.providerId } })) },
       },
       session: {

@@ -58,6 +58,10 @@ Built on `@better-auth/passkey` 1.7.15 (pinned; it brings `@simplewebauthn/serve
 - The relying party ID is the host of `BETTER_AUTH_URL` (`auth.daysofme.com`; `localhost` locally), so passkeys work only on these pages, which is where every sign-in happens.
 - A real registration needs a browser and HTTPS (or `localhost`); the tests cover the options, the guards, the account page, and the limits, not a real authenticator.
 
+## Provider tokens
+
+Of a GitHub or Google account the service keeps the provider's account ID, not its access, refresh or ID token (#161): nothing calls the provider after the sign-in.
+
 ## Request limits
 
 Better Auth's rate limit, set in `RATE_LIMIT` in `backend/src/auth.ts` (#37). It counts requests to `/api/auth/*` per client IP and path, in the database (`rateLimit` table, created by `dist/migrate.js`; a restart or deploy keeps the counts, #33). 429s are counted per IP and sent to shared-security as one `rate_limit.hit` event per IP per minute (IP, count, top paths). Over the limit, the answer is `429` with `X-Retry-After` in seconds.
