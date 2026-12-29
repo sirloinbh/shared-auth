@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import test, { type TestContext } from 'node:test';
+import { memoryAdapter } from 'better-auth/adapters/memory';
 import express from 'express';
-import { REQUEST_ID_PATTERN, requestLog } from '../src/request-log.js';
+import { createApp } from '../src/app.js';
+import { createAuth } from '../src/auth.js';
+import { REQUEST_ID_PATTERN, requestErrorLine, requestLog } from '../src/request-log.js';
 import { signInLine } from '../src/signin-log.js';
+import { BASE_URL } from './github.js';
+import { listen } from './listen.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -76,4 +81,38 @@ test('a sign_in line carries the request ID when there is one', () => {
   const line = JSON.parse(signInLine({ outcome: 'success', provider: 'github', userId: 'u1', ip: null, userAgent: null, requestId: 'app-req.1' }));
   assert.equal(line.requestId, 'app-req.1');
   assert.equal('requestId' in JSON.parse(signInLine({ outcome: 'success', provider: 'github', ip: null, userAgent: null })), false);
+});
+
+test('a route that throws writes one error line with the request ID, and the answer does not carry the reason (#153)', async (t) => {
+  const lines: string[] = [];
+  t.mock.method(console, 'log', () => {});
+  t.mock.method(console, 'error', (line: string) => void lines.push(line));
+  const db = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] };
+  const provider = { clientId: 'id', clientSecret: 'secret' };
+  const auth = createAuth({ baseURL: BASE_URL, rootDomain: 'daysofme.com', secret: 'test-secret-that-is-long-enough-for-better-auth-0123456789', allowedEmails: ['owner@example.com'], github: provider, google: provider, production: false }, memoryAdapter(db), async () => 0, () => {});
+  const broken = async () => Promise.reject(Object.assign(new RangeError('relation "user_avatar" does not exist'), { code: '42P01' }));
+  const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: 'daysofme.com', ping: async () => {}, avatars: { get: broken, put: broken, remove: broken } }));
+  try {
+    const r = await fetch(`${base}/avatars/u1`, { headers: { 'x-request-id': 'app-req.9' } });
+    assert.equal(r.status, 500);
+    assert.deepEqual(await r.json(), { message: 'Something went wrong. Try again.' });
+    const reasons = () => lines.map((l) => JSON.parse(l)).filter((l) => l.event === 'request_error');
+    assert.equal(reasons().length, 1);
+    const { time, ...line } = reasons()[0];
+    assert.match(time, /^\d{4}-\d\d-\d\dT/);
+    assert.deepEqual(line, { level: 'error', event: 'request_error', requestId: 'app-req.9', name: 'RangeError', code: '42P01', message: 'relation "user_avatar" does not exist' });
+    // A client's mistake is not a server error.
+    const bad = await fetch(`${base}/account/sessions/revoke`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{' });
+    assert.equal(bad.status, 400);
+    await bad.arrayBuffer();
+    assert.equal(reasons().length, 1);
+  } finally {
+    server.close();
+  }
+});
+
+test('the error line copes with a thrown value that is not an Error, and cuts a long message', () => {
+  const plain = JSON.parse(requestErrorLine('plain', 'r1'));
+  assert.deepEqual([plain.name, plain.message, 'code' in plain], ['string', 'plain', false]);
+  assert.equal(JSON.parse(requestErrorLine(new Error('x'.repeat(500)), 'r1')).message.length, 200);
 });
