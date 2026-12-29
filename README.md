@@ -100,6 +100,10 @@ Every request except `/api/health` writes one JSON line when it ends (#64, `back
 
 The line holds no body, header, or cookie. `/api/health` is not logged, because the Compose healthcheck calls it every 60 seconds (`start_interval: 2s` while the container starts). To follow an app request: `docker logs shared-auth-api-1 2>&1 | grep '"requestId":"5f0c'`. Read the logs with `docker logs`, not `docker compose logs`: Compose needs the SSM secrets in the shell to read `compose.yaml` and stops with "required variable ... is missing a value" (only `deploy/deploy.sh` loads them).
 
+## Database connections
+
+The API keeps running when PostgreSQL restarts or a connection drops (#152, `backend/src/db.ts`). The lost connection writes one `"level":"error"` line (`"event":"db_connection_failed"`, the message and the error code), the requests that need the database fail until it is back, and the pool then opens a new connection by itself. A request waits at most 5 seconds for a connection, and PostgreSQL cancels a statement after 10 seconds. The migration on start (`dist/migrate.js`) has no such limit.
+
 ## Sign-in records
 
 Every sign-in outcome writes one JSON line to the `api` logs (#33, `backend/src/signin-log.ts`), in the request log shape of project-standards `docs/logging.md`:
