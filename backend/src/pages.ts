@@ -244,6 +244,8 @@ export type AccountView = {
   payments?: PaymentLine[] | null;
   /** Where to donate (shared-billing's /donate); the link is shown only with `payments` */
   donateUrl?: string;
+  /** Whether deleting the account also deletes the data in the apps (#151); see `DELETION`. */
+  appsDelete?: boolean;
 };
 
 const profileForm = (user: { name: string | null; email: string; timeZone?: string | null; locale?: string | null }) => `<form class="form" data-endpoint="/account/profile" data-done="/account#profile">
@@ -311,6 +313,31 @@ function aiSection(usage: AiUsage | null | undefined): string {
   return `${head}\n<ul class="list"><li><span class="grow"><span class="title">Tokens used in ${escape(usage.month)}</span><span class="meta">${limit ? `of ${tokens(limit)} this month` : 'no monthly limit'}</span></span><span class="badge">${tokens(usage.tokensUsed)}</span></li></ul>\n${meter}${over}`;
 }
 
+/**
+ * What the account page, the terms and the privacy policy say about deleting an account (#151). `everywhere` is true only
+ * while apps are configured to receive user.deleted (APP_EVENT_URLS); without them the pages must not promise it.
+ * Raise CONSENT_VERSION (consent.ts) when the shown text changes, also when it changes because receivers were configured.
+ */
+const DELETION = {
+  everywhere: {
+    account: 'This removes your account and tells every app to delete your data. It cannot be undone.',
+    confirm: 'Delete your account and all your data in every app? This cannot be undone.',
+    terms: 'You can leave at any time by deleting your account; deleting removes your data in every app.',
+    kept: 'Your account and app data: until you delete your account, or the purpose ends.',
+    deleted: 'When you delete your account, your data is removed from every app.',
+    right: 'delete your account from your account page; every app removes your data.',
+  },
+  accountOnly: {
+    account: 'This deletes your sign-in account. The data you entered in the apps is not deleted with it: to have that deleted too, write to the contact in the <a href="/privacy">privacy policy</a> before you delete your account. It cannot be undone.',
+    confirm: 'Delete your sign-in account? The data you entered in the apps is not deleted with it. This cannot be undone.',
+    terms: 'You can leave at any time by deleting your account. That deletes your sign-in account; to have the data you entered in the apps deleted too, write to the contact below before you delete your account.',
+    kept: 'Your sign-in account: until you delete it, or the purpose ends. The data you enter in the apps: until you ask for it to be deleted, or the purpose ends.',
+    deleted: 'When you delete your account, your sign-in account is deleted. The data you entered in the apps is deleted when you ask the contact above.',
+    right: 'delete your sign-in account from your account page. To have the data you entered in the apps deleted too, write to the contact above before you delete your account.',
+  },
+} as const;
+const deletionText = (appsDelete: boolean) => DELETION[appsDelete ? 'everywhere' : 'accountOnly'];
+
 /** The sections of the account center, in order: id and label. Each is a block of the one /account page, reached by its anchor. */
 export const ACCOUNT_SECTIONS = [
   ['profile', 'Profile'],
@@ -327,7 +354,8 @@ export const ACCOUNT_SECTIONS = [
 const section = (id: string, body: string, error?: string) => `<section class="part" id="${id}">\n${body}\n${error === undefined ? '' : `<p class="error" role="alert">${escape(error)}</p>\n`}</section>`;
 const empty = (text: string) => `<p class="hint">${text}</p>`;
 
-export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain, payments, donateUrl }: AccountView): string {
+export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain, payments, donateUrl, appsDelete = false }: AccountView): string {
+  const deletion = deletionText(appsDelete);
   // The last provider can never be unlinked: it is the only way to sign in.
   const unlinkable = linked.length > 1;
   const rows = PROVIDERS.map((p) => {
@@ -352,7 +380,7 @@ export function accountPage(user: AccountUser, { linked, sessions = [], passkeys
       : empty('You have not accepted the terms yet. <a href="/consent">Review and accept</a>');
   const remove = isOwner
     ? ''
-    : section('delete', `<h2>Delete my account</h2>\n<p class="hint">This removes your account and tells every app to delete your data. It cannot be undone.</p>\n${canUnlink ? button('/api/auth/delete-user', {}, 'Delete my account', { done: '/sign-in', kind: 'danger', confirm: 'Delete your account and all your data in every app? This cannot be undone.' }) : `<p class="hint">Deleting needs a sign-in from the last day. ${signInAgain('Sign in again to delete your account')}</p>`}`, '');
+    : section('delete', `<h2>Delete my account</h2>\n<p class="hint">${deletion.account}</p>\n${canUnlink ? button('/api/auth/delete-user', {}, 'Delete my account', { done: '/sign-in', kind: 'danger', confirm: deletion.confirm }) : `<p class="hint">Deleting needs a sign-in from the last day. ${signInAgain('Sign in again to delete your account')}</p>`}`, '');
   return layout(
     'Account',
     `<h1>${escape(user.name ?? user.email)}</h1>
@@ -455,7 +483,7 @@ export function aboutPage(): string {
 }
 
 /** The terms of service (#116): a draft for the operator to review. Public, no scripts. */
-export function termsPage(legal: LegalInfo, version: string): string {
+export function termsPage(legal: LegalInfo, version: string, appsDelete = false): string {
   return layout(
     'Terms of service',
     `<h1>Terms of service</h1>
@@ -480,7 +508,7 @@ ${draftNotice(legal)}
 <h2>Availability and changes</h2>
 <p>The apps are offered as they are, with no promise that they are always available or free of errors, and the operator is not liable for loss that the law allows to be excluded. Features and these terms can change; a new version of the terms asks for your consent again.</p>
 <h2>Suspension and ending</h2>
-<p>The operator can suspend an account that breaks these terms or puts the service at risk. You can leave at any time by deleting your account; deleting removes your data in every app.</p>
+<p>The operator can suspend an account that breaks these terms or puts the service at risk. ${deletionText(appsDelete).terms}</p>
 <h2>Payments</h2>
 <p>Prices, billing, cancellation and refunds will be written here before any paid plan or payment is offered.</p>
 <h2>Contact and law</h2>
@@ -494,7 +522,8 @@ ${draftNotice(legal)}
 }
 
 /** The privacy policy (#116): what is collected, why, how long, who processes it, transfers abroad. Public, no scripts. */
-export function privacyPage(legal: LegalInfo, version: string): string {
+export function privacyPage(legal: LegalInfo, version: string, appsDelete = false): string {
+  const deletion = deletionText(appsDelete);
   return layout(
     'Privacy policy',
     `<h1>Privacy policy</h1>
@@ -516,9 +545,9 @@ ${draftNotice(legal)}
 <p>Health and body data (workouts, diet, sleep, health notes) is sensitive information. Apps that keep it work only if you give a separate consent on the consent page, and you can withdraw it there at any time; the app then stops answering.</p>
 <h2>How long it is kept</h2>
 <ul>
-<li>Your account and app data: until you delete your account, or the purpose ends.</li>
+<li>${deletion.kept}</li>
 <li>Sessions: up to 30 days after sign-in. Security records: 12 months. Consent records: as long as the account exists.</li>
-<li>When you delete your account, your data is removed from every app. Backups made before then expire on their normal schedule and are not used for anything else.</li>
+<li>${deletion.deleted} Backups made before then expire on their normal schedule and are not used for anything else.</li>
 </ul>
 <h2>Who handles it, and transfers abroad</h2>
 <ul>
@@ -531,7 +560,7 @@ ${draftNotice(legal)}
 <ul>
 <li><strong>Read and correct</strong>: your account page shows your information and lets you edit your profile.</li>
 <li><strong>Download</strong>: <a href="/account/export">download your account data</a> (JSON). Each app will add its own export.</li>
-<li><strong>Delete</strong>: delete your account from your account page; every app removes your data.</li>
+<li><strong>Delete</strong>: ${deletion.right}</li>
 <li><strong>Withdraw consent</strong>: on the <a href="/consent">consent page</a>. Withdrawing the terms means leaving the service.</li>
 <li>You can also ask the privacy officer above, and complain to the Personal Information Protection Commission.</li>
 </ul>

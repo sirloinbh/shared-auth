@@ -182,9 +182,11 @@ export function authOptions(
           if ((user as { role?: string }).role === 'owner') throw new APIError('FORBIDDEN', { message: 'The owner account cannot be deleted here.' });
         },
         afterDelete: async (user) => {
+          const apps = (config.appEventUrls ?? []).length;
           const failures = await notifyUserDeleted({ urls: config.appEventUrls ?? [], secret: config.appEventSecret ?? '' }, user.id);
-          config.securityEvent?.({ type: 'account.deleted', userId: user.id, details: { apps: (config.appEventUrls ?? []).length, failures: failures.length } });
-          console.log(JSON.stringify({ time: new Date().toISOString(), level: failures.length ? 'warn' : 'info', event: 'user_deleted', userId: user.id, apps: (config.appEventUrls ?? []).length, failures }));
+          config.securityEvent?.({ type: 'account.deleted', userId: user.id, details: { apps, failures: failures.length } });
+          // A warning also without a receiver: the user's data then stays in the apps, which someone has to know (#151).
+          console.log(JSON.stringify({ time: new Date().toISOString(), level: failures.length || !apps ? 'warn' : 'info', event: 'user_deleted', userId: user.id, apps, failures }));
         },
       },
     },

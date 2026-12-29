@@ -4,6 +4,7 @@ import { memoryAdapter } from 'better-auth/adapters/memory';
 import { createApp } from '../src/app.js';
 import { type AuthConfig, createAuth } from '../src/auth.js';
 import { loadLegal, missingLegal } from '../src/legal.js';
+import { accountPage, privacyPage, termsPage } from '../src/pages.js';
 import { BASE_URL, sessionCookie, signInWithGitHub } from './github.js';
 import { listen } from './listen.js';
 
@@ -81,5 +82,26 @@ test('the data download holds the user own data and no token or secret, and need
     for (const secret of ['gh-token', 'accessToken', 'refreshToken', 'password', 'token', '"secret"']) assert.ok(!text.includes(secret), secret);
     void auth;
     void db;
+  });
+});
+
+test('the pages promise deletion in every app only when apps receive it (#151)', async () => {
+  const user = { name: 'Guest', email: 'g@example.net', role: 'user' };
+  const texts = (appsDelete?: boolean) => {
+    const legal = loadLegal({});
+    const option = appsDelete === undefined ? {} : { appsDelete };
+    return { account: accountPage(user, { linked: [], ...option }), terms: termsPage(legal, 'v', appsDelete), privacy: privacyPage(legal, 'v', appsDelete) };
+  };
+  const promise = /every app to delete|all your data in every app|removes your data in every app|removed from every app|every app removes/;
+  for (const [name, html] of Object.entries(texts())) {
+    assert.doesNotMatch(html, promise, name);
+    assert.match(html, /data you entered in the apps/, name);
+  }
+  for (const [name, html] of Object.entries(texts(true))) {
+    assert.match(html, promise, name);
+    assert.doesNotMatch(html, /data you entered in the apps/, name);
+  }
+  await serve(loadLegal({}), async (base) => {
+    for (const path of ['/terms', '/privacy']) assert.doesNotMatch(await (await fetch(base + path)).text(), promise, path);
   });
 });

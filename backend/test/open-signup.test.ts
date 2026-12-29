@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { memoryAdapter } from 'better-auth/adapters/memory';
-import { notifyUserDeleted } from '../src/app-events.js';
+import { noReceiversWarning, notifyUserDeleted } from '../src/app-events.js';
 import { createApp } from '../src/app.js';
 import { type AuthConfig, createAuth, listAllUsers, revokeRemovedUsers, syncRoles } from '../src/auth.js';
 import { newUserProblem, parseAuthMode, roleFor } from '../src/rules.js';
@@ -144,6 +144,25 @@ test('deleting an account removes the user and tells every app', async () => {
     appA.close();
     appB.close();
   }
+});
+
+test('a deletion that no app is told about is logged as a warning, and so is a start in open mode (#151)', async (t) => {
+  const db = newDb();
+  const auth = createAuth({ ...config, mode: 'open' }, memoryAdapter(db), async () => db.user!.length, () => {});
+  const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {} }));
+  const log = t.mock.method(console, 'log', () => {});
+  try {
+    const cookie = sessionCookie(await signInWithGitHub(base, { id: 7, email: 'guest@example.net' }, CLIENT));
+    assert.equal((await fetch(`${base}/api/auth/delete-user`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE_URL, cookie }, body: '{}' })).status, 200);
+    const line = log.mock.calls.map((c) => String(c.arguments[0])).find((l) => l.includes('user_deleted'));
+    const { level, apps } = JSON.parse(line!) as { level: string; apps: number };
+    assert.deepEqual([level, apps], ['warn', 0]);
+  } finally {
+    server.close();
+  }
+  assert.match(noReceiversWarning('open', []) ?? '', /APP_EVENT_URLS is empty/);
+  assert.equal(noReceiversWarning('open', ['http://study-log:3000/internal/events']), null);
+  assert.equal(noReceiversWarning('owner-only', []), null);
 });
 
 test('a session older than a day cannot delete the account, and the page offers a new sign-in', async () => {
