@@ -47,73 +47,111 @@ ${scripts.map((src) => `<script src="${src}"></script>`).join('\n')}
 </html>`;
 }
 
-// /assets/pages.js: posts JSON to the button's endpoint and follows the provider URL it returns.
-export const SCRIPT = `for (const b of document.querySelectorAll('button[data-endpoint]')) {
-  b.addEventListener('click', async () => {
+// /assets/pages.js: the helpers all three scripts use (it is loaded first), and the buttons: each posts JSON to its endpoint
+// and follows the provider URL it returns. What a failed action says appears in the section of its control (#159).
+export const SCRIPT = `const GENERIC = 'Something went wrong. Try again.';
+const showError = (control, message) => {
+  const part = control.closest('.part');
+  const line = (part && part.querySelector('.error')) || document.querySelector('#error');
+  line.textContent = message;
+  line.scrollIntoView({ block: 'nearest' });
+};
+// Runs one action: the control is off while it runs and on again when it fails, whatever the reason.
+const run = async (control, work) => {
+  for (const line of document.querySelectorAll('.error')) line.textContent = '';
+  control.disabled = true;
+  try {
+    await work();
+  } catch (e) {
+    control.disabled = false;
+    showError(control, (e && e.message) || GENERIC);
+  }
+};
+const request = async (url, init) => {
+  let r;
+  try {
+    r = await fetch(url, { credentials: 'same-origin', ...init });
+  } catch {
+    throw new Error('The sign-in service could not be reached. Check your connection and try again.');
+  }
+  return { ok: r.ok, data: await r.json().catch(() => ({})) };
+};
+const postJson = (url, body) => request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+// An address that differs from this page only by its #part does not load the page again, so it is reloaded. The control is
+// turned on first, because Firefox keeps a control's state over a reload.
+const leave = (control, url) => {
+  const target = new URL(url, location.href);
+  location.assign(url);
+  if (!target.hash || target.href.split('#')[0] !== location.href.split('#')[0]) return;
+  control.disabled = false;
+  location.reload();
+};
+for (const b of document.querySelectorAll('button[data-endpoint]')) {
+  b.addEventListener('click', () => {
     if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
-    b.disabled = true;
-    const body = JSON.parse(b.dataset.body);
-    const r = await fetch(b.dataset.endpoint, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const data = await r.json().catch(() => ({}));
-    if (r.ok && data.url) location.assign(data.url);
-    else if (r.ok && b.dataset.done) location.assign(b.dataset.done);
-    else { b.disabled = false; document.querySelector('#error').textContent = data.code === 'SESSION_NOT_FRESH' || data.code === 'SESSION_EXPIRED' ? 'Sign in again: this needs a sign-in from the last day.' : data.message || 'Something went wrong. Try again.'; }
+    return run(b, async () => {
+      const { ok, data } = await postJson(b.dataset.endpoint, JSON.parse(b.dataset.body));
+      const next = ok && (data.url || b.dataset.done);
+      if (!next) throw new Error(data.code === 'SESSION_NOT_FRESH' || data.code === 'SESSION_EXPIRED' ? 'Sign in again: this needs a sign-in from the last day.' : data.message || GENERIC);
+      leave(b, next);
+    });
   });
 }
+// An error the server put in a section (a failed link) may be below the screen.
+const shown = document.querySelector('.part .error:not(:empty)');
+if (shown) shown.scrollIntoView({ block: 'center' });
 `;
 
-// /assets/forms.js saves forms (#110): a form with data-endpoint posts its fields as JSON.
+// /assets/forms.js saves forms (#110): a form with data-endpoint posts its fields as JSON. It uses the helpers of pages.js.
 export const FORM_SCRIPT = `for (const f of document.querySelectorAll('form[data-endpoint]')) {
-  f.addEventListener('submit', async (e) => {
+  f.addEventListener('submit', (e) => {
     e.preventDefault();
     const submit = f.querySelector('button[type=submit]');
-    if (submit) submit.disabled = true;
-    const r = await fetch(f.dataset.endpoint, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.fromEntries(new FormData(f))) });
-    const data = await r.json().catch(() => ({}));
-    if (r.ok) location.assign(f.dataset.done || location.pathname);
-    else { if (submit) submit.disabled = false; document.querySelector('#error').textContent = data.message || 'Something went wrong. Try again.'; }
+    return run(submit, async () => {
+      const { ok, data } = await postJson(f.dataset.endpoint, Object.fromEntries(new FormData(f)));
+      if (!ok) throw new Error(data.message || GENERIC);
+      leave(submit, f.dataset.done || location.pathname);
+    });
   });
 }
 // A file input with data-upload sends the chosen file as the raw body (the profile image, #1649).
 for (const input of document.querySelectorAll('input[type=file][data-upload]')) {
-  input.addEventListener('change', async () => {
+  input.addEventListener('change', () => {
     const file = input.files[0];
     if (!file) return;
-    input.disabled = true;
-    const r = await fetch(input.dataset.upload, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file });
-    const data = await r.json().catch(() => ({}));
-    if (r.ok) location.assign(input.dataset.done || location.pathname);
-    else { input.disabled = false; input.value = ''; document.querySelector('#error').textContent = data.message || 'Something went wrong. Try again.'; }
+    return run(input, async () => {
+      const { ok, data } = await request(input.dataset.upload, { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file });
+      // Emptied either way, so choosing the same file again is a change.
+      input.value = '';
+      if (!ok) throw new Error(data.message || GENERIC);
+      leave(input, input.dataset.done || location.pathname);
+    });
   });
 }
 `;
 
 // Passkey buttons (#54): fetch the WebAuthn options, let the browser create or use the passkey
 // (@simplewebauthn/browser, served at /assets/webauthn.js and loaded first), then send the result back to Better Auth.
-// Served as /assets/passkey.js.
+// Served as /assets/passkey.js. It uses the helpers of pages.js.
 export const PASSKEY_SCRIPT = `const passkeyCall = async (path, init) => {
-  const r = await fetch('/api/auth/passkey/' + path, { credentials: 'same-origin', ...init });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.code === 'SESSION_NOT_FRESH' ? 'Sign in again to add a passkey: it needs a sign-in from the last day.' : data.message || 'Something went wrong. Try again.');
+  const { ok, data } = await request('/api/auth/passkey/' + path, init);
+  if (!ok) throw new Error(data.code === 'SESSION_NOT_FRESH' ? 'Sign in again to add a passkey: it needs a sign-in from the last day.' : data.message || GENERIC);
   return data;
 };
 const passkeyPost = (path, body) => passkeyCall(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 for (const b of document.querySelectorAll('button[data-passkey]')) {
-  b.addEventListener('click', async () => {
-    b.disabled = true;
-    try {
-      const register = b.dataset.passkey === 'register';
-      const optionsJSON = await passkeyCall(register ? 'generate-register-options' : 'generate-authenticate-options');
-      const { clientExtensionResults, ...response } = register
-        ? await SimpleWebAuthnBrowser.startRegistration({ optionsJSON })
-        : await SimpleWebAuthnBrowser.startAuthentication({ optionsJSON });
-      await passkeyPost(register ? 'verify-registration' : 'verify-authentication', { response });
-      location.assign(b.dataset.done);
-    } catch (e) {
-      b.disabled = false;
-      document.querySelector('#error').textContent = e && e.name === 'NotAllowedError' ? 'The passkey request was cancelled or timed out.' : (e && e.message) || 'Something went wrong. Try again.';
-    }
-  });
+  b.addEventListener('click', () => run(b, async () => {
+    const register = b.dataset.passkey === 'register';
+    const optionsJSON = await passkeyCall(register ? 'generate-register-options' : 'generate-authenticate-options');
+    const { clientExtensionResults, ...response } = await (register
+      ? SimpleWebAuthnBrowser.startRegistration({ optionsJSON })
+      : SimpleWebAuthnBrowser.startAuthentication({ optionsJSON })
+    ).catch((e) => {
+      throw e && e.name === 'NotAllowedError' ? new Error('The passkey request was cancelled or timed out.') : e;
+    });
+    await passkeyPost(register ? 'verify-registration' : 'verify-authentication', { response });
+    leave(b, b.dataset.done);
+  }));
 }
 `;
 
@@ -285,7 +323,8 @@ export const ACCOUNT_SECTIONS = [
   ['plan', 'Plan'],
 ] as const;
 
-const section = (id: string, body: string) => `<section class="part" id="${id}">\n${body}\n</section>`;
+/** One block of the account page. `error` adds the line where the section's own actions report a problem (#159). */
+const section = (id: string, body: string, error?: string) => `<section class="part" id="${id}">\n${body}\n${error === undefined ? '' : `<p class="error" role="alert">${escape(error)}</p>\n`}</section>`;
 const empty = (text: string) => `<p class="hint">${text}</p>`;
 
 export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain, payments, donateUrl }: AccountView): string {
@@ -313,7 +352,7 @@ export function accountPage(user: AccountUser, { linked, sessions = [], passkeys
       : empty('You have not accepted the terms yet. <a href="/consent">Review and accept</a>');
   const remove = isOwner
     ? ''
-    : section('delete', `<h2>Delete my account</h2>\n<p class="hint">This removes your account and tells every app to delete your data. It cannot be undone.</p>\n${canUnlink ? button('/api/auth/delete-user', {}, 'Delete my account', { done: '/sign-in', kind: 'danger', confirm: 'Delete your account and all your data in every app? This cannot be undone.' }) : `<p class="hint">Deleting needs a sign-in from the last day. ${signInAgain('Sign in again to delete your account')}</p>`}`);
+    : section('delete', `<h2>Delete my account</h2>\n<p class="hint">This removes your account and tells every app to delete your data. It cannot be undone.</p>\n${canUnlink ? button('/api/auth/delete-user', {}, 'Delete my account', { done: '/sign-in', kind: 'danger', confirm: 'Delete your account and all your data in every app? This cannot be undone.' }) : `<p class="hint">Deleting needs a sign-in from the last day. ${signInAgain('Sign in again to delete your account')}</p>`}`, '');
   return layout(
     'Account',
     `<h1>${escape(user.name ?? user.email)}</h1>
@@ -323,15 +362,15 @@ ${nav}
 </nav>
 ${section('profile', `<h2>Profile</h2>
 <ul class="list"><li><span class="grow"><span class="title">${escape(user.name ?? user.email)}</span><span class="meta">${escape(user.email)}</span></span><span class="badge">${isOwner ? 'Owner' : 'User'}</span></li></ul>
-${profileForm(user)}`)}
+${profileForm(user)}`, '')}
 ${section('sign-in', `<h2>Sign-in methods</h2>
 <ul class="list">
 ${rows}
 </ul>
 ${linkNote}
 ${unlinkNote}
-${passkeyList(passkeys, canUnlink)}`)}
-${section('sessions', sessions.length ? sessionList(sessions) : '<h2>Active sessions</h2>' + empty('No other sessions.'))}
+${passkeyList(passkeys, canUnlink)}`, error ?? '')}
+${section('sessions', sessions.length ? sessionList(sessions) : '<h2>Active sessions</h2>' + empty('No other sessions.'), '')}
 ${section('consents', `<h2>Consents</h2>\n${consents}`)}
 ${section('data', `<h2>My data</h2>\n<p class="hint"><a href="/account/export">Download my account data</a> (JSON). Each app will add its own export. Deleting your account is at the bottom of this page.</p>`)}
 ${section('apps', appsSection(appUsage, rootDomain))}
@@ -340,7 +379,7 @@ ${section('plan', planSection(user.plan, payments, donateUrl))}
 ${remove}
 ${button('/api/auth/sign-out', {}, 'Sign out', { done: '/sign-in' })}`,
     'This account signs you in to every daysofme app.',
-    error,
+    '',
     PASSKEY_PAGE_SCRIPTS,
     true,
   );
