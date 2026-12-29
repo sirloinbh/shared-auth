@@ -17,9 +17,10 @@ import { internalRouter } from './suspension.js';
 import { type AvatarStore, checkAvatar, MAX_AVATAR_BYTES, memoryAvatarStore } from './avatar.js';
 import type { AiUsageReader } from './ai-usage.js';
 import type { PaymentsReader } from './billing-payments.js';
+import type { PlanReader } from './plan-reader.js';
 import type { AppSummariesReader } from './app-summaries.js';
 import { stripMetadata } from './image-metadata.js';
-import { requestLog } from './request-log.js';
+import { requestErrorLine, requestLog } from './request-log.js';
 import { renewSessionCookie } from './session-cookie.js';
 import { linkErrorMessage, refusalMessage, safeReturnTo } from './rules.js';
 import { STYLES } from './styles.js';
@@ -44,9 +45,9 @@ export const CONTENT_SECURITY_POLICY = [
 // The browser half of the passkey flow (#54), served from the installed package instead of a CDN.
 const WEBAUTHN_JS = readFileSync(join(dirname(createRequire(import.meta.url).resolve('@simplewebauthn/browser')), '..', 'dist', 'bundle', 'index.umd.min.js'), 'utf8');
 
-export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; rateLimits?: RateLimitEvents | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined; avatars?: AvatarStore | undefined; payments?: PaymentsReader | undefined; donateUrl?: string | undefined };
+export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; rateLimits?: RateLimitEvents | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined; avatars?: AvatarStore | undefined; payments?: PaymentsReader | undefined; donateUrl?: string | undefined; planReader?: PlanReader | undefined };
 
-export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, rateLimits = createRateLimitEvents((event) => securityEvent?.(event)), legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries, avatars = memoryAvatarStore(), payments: paymentsReader, donateUrl }: AppOptions) {
+export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, rateLimits = createRateLimitEvents((event) => securityEvent?.(event)), legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries, avatars = memoryAvatarStore(), payments: paymentsReader, donateUrl, planReader }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -70,7 +71,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   app.use(requestLog);
 
   // Suspend and restore, for shared-security only (#106): private network and a service token.
-  app.use('/internal', internalRouter(auth, internalToken, undefined, securityEvent));
+  app.use('/internal', internalRouter(auth, internalToken, undefined, securityEvent, planReader));
 
   // A session check from the private network (no X-Real-IP, which the public proxy always sets) is gated here; a request
   // through the proxy is a browser's and goes straight to Better Auth and its rate limit. An app's check names the app in
@@ -305,9 +306,12 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   // Express's own 404 page sets `Content-Security-Policy: default-src 'none'`, replacing the policy above; the ZAP scan flags it (#104).
   app.use((_req, res) => void res.status(404).type('text/plain').send('Not found'));
   // Errors answer JSON with the normal headers too, not Express's HTML page (which also replaces the policy). A body over the upload limit is a 413.
+  // Only a 500 is logged with its reason (#153); the answer never carries it.
   app.use((err: { status?: number; type?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err.type === 'entity.too.large') return void res.status(413).json({ message: 'The image is larger than 1 MB.' });
-    res.status(err.status && err.status >= 400 && err.status < 500 ? err.status : 500).json({ message: 'Something went wrong. Try again.' });
+    const clientError = err.status && err.status >= 400 && err.status < 500 ? err.status : undefined;
+    if (!clientError) console.error(requestErrorLine(err, res.locals.requestId));
+    res.status(clientError ?? 500).json({ message: 'Something went wrong. Try again.' });
   });
   return app;
 }

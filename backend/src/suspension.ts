@@ -4,6 +4,7 @@ import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
 import type { Auth } from './auth.js';
 import type { ConsentRow } from './consent.js';
+import type { PlanReader } from './plan-reader.js';
 import type { EmitSecurityEvent } from './security-events.js';
 
 export type SuspensionLog = (line: Record<string, unknown>) => void;
@@ -22,7 +23,6 @@ type UserRow = {
   name?: string | null;
   image?: string | null;
   role?: string | null;
-  plan?: string | null;
   timeZone?: string | null;
   locale?: string | null;
   createdAt?: Date | string | null;
@@ -45,9 +45,13 @@ export const isSuspended = (user: { suspendedAt?: Date | string | null } | null 
  *   GET  /internal/users?q=&limit=                            → { users: [{ id, email, name, role, plan, suspended, createdAt }] }   (#1661)
  *   GET  /internal/users/:id                                  → the account data of one user, never app content
  *   POST /internal/users/:id/sessions/revoke                  → { status: true, revoked: <count> }
+ *
+ * `plan` is shared-billing's answer, as in the session (#156), and is left out while billing is not configured: nothing
+ * writes the plan of the user row.
  */
-export function internalRouter(auth: Auth, token: string | undefined, log: SuspensionLog = consoleLog, emit?: EmitSecurityEvent) {
+export function internalRouter(auth: Auth, token: string | undefined, log: SuspensionLog = consoleLog, emit?: EmitSecurityEvent, planReader?: PlanReader) {
   const router = express.Router();
+  const planOf = async (userId: string) => (planReader ? { plan: await planReader(userId) } : {});
   router.use((req, res, next) => {
     if (!token || req.get('x-real-ip')) return void res.status(404).json({ message: 'Not found' });
     const given = /^Bearer (.+)$/.exec(req.get('authorization') ?? '')?.[1];
@@ -74,7 +78,7 @@ export function internalRouter(auth: Auth, token: string | undefined, log: Suspe
       if (byId) found.set((byId as UserRow).id, byId as UserRow);
       for (const u of await ctx.adapter.findMany<UserRow>({ model: 'user', where: [{ field: 'email', value: q.toLowerCase(), operator: 'contains' }], limit, sortBy })) found.set(u.id, u);
     }
-    const users = [...found.values()].slice(0, limit).map((u) => ({ id: u.id, email: u.email ?? null, name: u.name ?? null, role: u.role ?? 'user', plan: u.plan ?? 'free', suspended: isSuspended(u), createdAt: iso(u.createdAt) }));
+    const users = await Promise.all([...found.values()].slice(0, limit).map(async (u) => ({ id: u.id, email: u.email ?? null, name: u.name ?? null, role: u.role ?? 'user', ...(await planOf(u.id)), suspended: isSuspended(u), createdAt: iso(u.createdAt) })));
     res.json({ users });
   });
 
@@ -93,7 +97,7 @@ export function internalRouter(auth: Auth, token: string | undefined, log: Suspe
       name: user.name ?? null,
       image: user.image ?? null,
       role: user.role ?? 'user',
-      plan: user.plan ?? 'free',
+      ...(await planOf(user.id)),
       timeZone: user.timeZone ?? null,
       locale: user.locale ?? null,
       createdAt: iso(user.createdAt),
