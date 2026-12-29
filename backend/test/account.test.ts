@@ -202,3 +202,56 @@ test('a failed link shows a fixed message on the account page', async () => {
     assert.doesNotMatch(unknown, /<i>x<\/i>/);
   });
 });
+
+test('an app that links here gets a way back, and every action keeps it (#158)', async () => {
+  const app = "https://study-log.daysofme.com/notes?q=it's(1)&b=2";
+  const here = `${BASE_URL}/account?returnTo=${encodeURIComponent(new URL(app).toString())}`;
+  const unescape = (s: string) => s.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
+  await withDevices([LAPTOP, PHONE, TABLET], async (base, [laptop]) => {
+    const open = async (returnTo: string) => unescape(await (await fetch(`${base}/account?returnTo=${encodeURIComponent(returnTo)}`, { headers: { cookie: laptop! } })).text());
+    const page = await open(app);
+    assert.ok(page.includes(`<a href="${new URL(app)}">Back to Study Log</a>`), 'the link back');
+    const targets = [...page.matchAll(/data-done="([^"]*)"/g)].map((m) => m[1]!);
+    assert.ok(targets.length >= 8);
+    for (const target of targets) assert.ok([here, `${here}#profile`, `/sign-in?returnTo=${encodeURIComponent(here)}`].includes(target), target);
+
+    // Linking Google: Better Auth accepts the address, and a refusal at the provider comes back to it with the error added.
+    const body = page.match(/data-endpoint="\/api\/auth\/link-social" data-body="(\{.*?\})"/)![1]!;
+    const start = await fetch(`${base}/api/auth/link-social`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE_URL, cookie: laptop! }, body });
+    assert.equal(start.status, 200);
+    const state = new URL(((await start.json()) as { url: string }).url).searchParams.get('state')!;
+    const cookie = [laptop, ...start.headers.getSetCookie().map((c) => c.split(';')[0])].join('; ');
+    const back = await fetch(`${base}/api/auth/callback/google?error=access_denied&state=${state}`, { headers: { cookie }, redirect: 'manual' });
+    const location = new URL(back.headers.get('location')!);
+    assert.equal(location.searchParams.get('returnTo'), new URL(app).toString());
+    assert.equal(location.searchParams.get('error'), 'access_denied');
+
+    // Another site, plain HTTP, and this service itself get no link, and the actions come back to the plain page.
+    for (const other of ['https://evil.example/', 'https://daysofme.com.evil.example/', 'http://study-log.daysofme.com/', 'javascript:alert(1)', `${BASE_URL}/consent`]) {
+      const plain = await open(other);
+      assert.doesNotMatch(plain, /Back to|returnTo|evil\.example/, other);
+      assert.match(plain, /data-done="\/account"/);
+    }
+  });
+});
+
+test('the way back to the app is kept through a sign-in (#158)', async () => {
+  const baseURL = 'https://auth.daysofme.com';
+  const auth = createAuth({ ...config, baseURL }, memoryAdapter({ user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [] }), async () => 0, () => {});
+  const { server, base } = await listen(createApp(auth, { baseURL, rootDomain: config.rootDomain, ping: async () => {} }));
+  try {
+    const app = 'https://study-log.daysofme.com/';
+    const first = await fetch(`${base}/account?returnTo=${encodeURIComponent(app)}`, { redirect: 'manual' });
+    const signIn = new URL(first.headers.get('location')!, baseURL);
+    assert.equal(signIn.pathname, '/sign-in');
+    const account = `${baseURL}/account?returnTo=${encodeURIComponent(app)}`;
+    assert.equal(signIn.searchParams.get('returnTo'), account);
+    // The sign-in page accepts that address, so its buttons come back to it.
+    const page = await (await fetch(`${base}${signIn.pathname}${signIn.search}`)).text();
+    assert.ok(page.includes(encodeURIComponent(account)));
+    const refused = await fetch(`${base}/account?returnTo=${encodeURIComponent('https://evil.example/')}`, { redirect: 'manual' });
+    assert.equal(refused.headers.get('location'), `/sign-in?returnTo=${encodeURIComponent(`${baseURL}/account`)}`);
+  } finally {
+    server.close();
+  }
+});

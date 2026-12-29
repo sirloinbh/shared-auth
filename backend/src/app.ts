@@ -147,8 +147,11 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   });
 
   app.get('/account', async (req, res) => {
+    // An app links here with its own address in returnTo, and the page links back to it (#158).
+    const returnTo = safeReturnTo(query(req.query.returnTo), rootDomain, account);
+    const back = new URL(returnTo).origin === new URL(baseURL).origin ? undefined : { url: returnTo, appName: returnName(returnTo, baseURL), here: `${account}?returnTo=${encodeURIComponent(returnTo)}` };
     const current = await session(req);
-    if (!current) return res.redirect(303, `/sign-in?returnTo=${encodeURIComponent(account)}`);
+    if (!current) return res.redirect(303, `/sign-in?returnTo=${encodeURIComponent(back?.here ?? account)}`);
     await renew(req, res, current);
     const accounts = await auth.api.listUserAccounts({ headers: fromNodeHeaders(req.headers) });
     const sessions: SessionRow[] = (await activeSessions(current.user.id))
@@ -161,7 +164,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     res.type('html').send(
       accountPage(
         { name: current.user.name ?? null, email: current.user.email, ...(({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }) => ({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }))(current.user as { role?: string; plan?: string; consentVersion?: string; sensitiveConsent?: string; timeZone?: string; locale?: string }) },
-        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage, appUsage, rootDomain, payments, ...(paymentsReader && donateUrl ? { donateUrl } : {}) },
+        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage, appUsage, rootDomain, payments, back, ...(paymentsReader && donateUrl ? { donateUrl } : {}) },
       ),
     );
   });
