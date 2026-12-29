@@ -29,6 +29,8 @@ One sign-in for every daysofme app ([ADR-0015](https://github.com/sirloinbh/proj
 
 The pages use the shared design tokens of the daysofme apps, `@sirloinbh/design-tokens` **1.1.0** (sirloinbh/project-standards `packages/design-tokens/tokens.css`, ADR-0008): the same neutral colors, type sizes, corner radius, and spacing. This service has no frontend build, so `backend/src/styles.ts` holds a copy of the token values it uses, with `TOKENS_VERSION` naming the version. When the tokens change, copy the new values from `tokens.css` and raise `TOKENS_VERSION`. Every page is one centered card under the service name; the provider buttons carry the unaltered GitHub mark and Google "G" as inline SVG. Dark mode follows the system setting (`prefers-color-scheme`). The font stack starts with Pretendard, but the font files are not served here, so the pages show Pretendard only where it is installed and the system font otherwise.
 
+Each section of `/account` with actions has its own error line, and a failed action reports there, in view (#159). A dropped connection turns the control on again with a message. `/assets/pages.js` holds the helpers for this and is loaded before `forms.js` and `passkey.js`, which use them. A save whose `data-done` address differs from the page only by its `#section` reloads the page, so the new values show.
+
 ## Security headers
 
 Every response carries `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`, `Cache-Control: no-store` (the assets: `no-cache`; `/avatars/:id`: see above), and this Content-Security-Policy (`CONTENT_SECURITY_POLICY` in `backend/src/app.ts`, #38):
