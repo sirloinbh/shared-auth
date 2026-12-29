@@ -6,7 +6,7 @@ One sign-in for every daysofme app ([ADR-0015](https://github.com/sirloinbh/proj
 - A passkey registered on `/account` is the emergency way in when GitHub and Google are both unavailable (#54). It is tied to `auth.daysofme.com` (the WebAuthn relying party), and a passkey sign-in still has to pass the `ALLOWED_EMAILS` check.
 - `ALLOWED_EMAILS` is checked when the owner is created and again whenever a session is created, so a removed email cannot sign in again. Changing `ALLOWED_EMAILS` needs a restart (`bash deploy/deploy.sh`); on start the API deletes the open sessions of every user whose email is no longer listed, and logs how many it signed out.
 - The session cookie (`__Secure-sirloinbh.session_token`) is set on `daysofme.com`, so every app subdomain receives it. Apps check it with [`@sirloinbh/auth-client`](https://github.com/sirloinbh/project-standards/tree/main/packages/auth-client) over the private Docker network `shared-auth` (`http://shared-auth-api:3110`).
-- Built on [Better Auth](https://better-auth.com) 1.7.15 (pinned), Express 5, and PostgreSQL 17. Better Auth creates its own tables on start (`dist/migrate.js`).
+- Built on [Better Auth](https://better-auth.com) 1.7.31 (pinned), Express 5, and PostgreSQL 17. Better Auth creates its own tables on start (`dist/migrate.js`).
 
 ## Pages and endpoints
 
@@ -53,7 +53,7 @@ Set in `SESSION` in `backend/src/auth.ts` (#39):
 
 ## Passkeys
 
-Built on `@better-auth/passkey` 1.7.15 (pinned; it brings `@simplewebauthn/server` and `@simplewebauthn/browser`). Better Auth's migration creates the `passkey` table on start.
+Built on `@better-auth/passkey` 1.7.31 (pinned to the version of `better-auth`, which `backend/test/versions.test.ts` checks, #165; it brings `@simplewebauthn/server` and `@simplewebauthn/browser`). Better Auth's migration creates the `passkey` table on start.
 
 - Register a passkey while signed in: `/account`, "Add a passkey". Registering needs a session, so a stranger cannot add one. Add at least two (for example a phone and a laptop, or a hardware key), so losing one device is not the end.
 - Sign in: `/sign-in`, "Sign in with a passkey". The session is created through the same hooks as GitHub and Google, so an email removed from `ALLOWED_EMAILS` is refused, and the sign-in line is logged with provider `passkey`.

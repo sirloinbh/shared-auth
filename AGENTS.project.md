@@ -26,7 +26,7 @@ Run them in `backend/` before committing and before creating or updating a PR, a
 
 - Keep the allow list: only the emails in `ALLOWED_EMAILS` may sign in, and `returnTo` must be HTTPS on `daysofme.com` or a subdomain. Do not loosen either without the user's decision.
 - Never write secret values (OAuth client secrets, the auth secret, the DB password, SSM keys) into the repo, logs, PRs, or chat. The secrets live in AWS SSM under `/sirloinbh/shared-auth/`; `.env.example` lists only the keys.
-- Pin dependencies to exact versions (`backend/.npmrc` has `save-exact` and `ignore-scripts`). Raising Better Auth or another dependency needs the lockfile updated and the user's reconfirmation for the package install.
+- Pin dependencies to exact versions (`backend/.npmrc` has `save-exact` and `ignore-scripts`). Dependabot's patch and minor updates merge by themselves once CI passes (ADR-0037, user decision 2026-12-22). Any other install or update, such as one an agent makes, needs the lockfile updated and the user's reconfirmation. `better-auth` and `@better-auth/passkey` stay on the same version (`backend/test/versions.test.ts`).
 - The port slot (web `8110`, API `3110`, DB `15410`) comes from `registry/projects.json` in `sirloinbh/project-standards`. To change it, open an issue there.
 
 ## Merging and deploying
