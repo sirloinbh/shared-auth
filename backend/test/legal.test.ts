@@ -3,6 +3,7 @@ import test from 'node:test';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { createApp } from '../src/app.js';
 import { type AuthConfig, createAuth } from '../src/auth.js';
+import { CONSENT_VERSION } from '../src/consent.js';
 import { loadLegal, missingLegal } from '../src/legal.js';
 import { BASE_URL, sessionCookie, signInWithGitHub } from './github.js';
 import { listen } from './listen.js';
@@ -67,7 +68,7 @@ test('the data download holds the user own data and no token or secret, and need
     assert.equal((await fetch(`${base}/account/export`, { redirect: 'manual' })).status, 303);
     const cookie = sessionCookie(await signInWithGitHub(base, { id: 7, email: 'guest@example.net' }, CLIENT));
     await signInWithGitHub(base, { id: 8, email: 'other@example.net' }, { ...CLIENT, ip: '203.0.113.20' });
-    await fetch(`${base}/account/consent`, { method: 'POST', headers: { 'content-type': 'application/json', cookie, origin: BASE_URL }, body: JSON.stringify({ sensitive: false }) });
+    await fetch(`${base}/account/consent`, { method: 'POST', headers: { 'content-type': 'application/json', cookie, origin: BASE_URL }, body: JSON.stringify({ version: CONSENT_VERSION, sensitive: false }) });
     const r = await fetch(`${base}/account/export`, { headers: { cookie } });
     assert.equal(r.status, 200);
     assert.match(r.headers.get('content-disposition') ?? '', /attachment; filename="daysofme-account-data\.json"/);

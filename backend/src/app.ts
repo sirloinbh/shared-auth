@@ -164,7 +164,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     res.type('html').send(
       accountPage(
         { name: current.user.name ?? null, email: current.user.email, ...(({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }) => ({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }))(current.user as { role?: string; plan?: string; consentVersion?: string; sensitiveConsent?: string; timeZone?: string; locale?: string }) },
-        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage, appUsage, rootDomain, payments, back, ...(paymentsReader && donateUrl ? { donateUrl } : {}) },
+        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage, appUsage, rootDomain, payments, back, currentConsent: consentVersion, ...(paymentsReader && donateUrl ? { donateUrl } : {}) },
       ),
     );
   });
@@ -190,7 +190,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const current = await session(req);
     if (!current) return res.redirect(303, `/sign-in?returnTo=${encodeURIComponent(returnTo)}`);
     const user = current.user as { consentVersion?: string | null; sensitiveConsent?: string | null };
-    res.type('html').send(consentPage({ returnTo, appName: returnName(returnTo, baseURL), version: consentVersion, accepted: user.consentVersion === consentVersion, sensitive: user.sensitiveConsent === consentVersion }));
+    res.type('html').send(consentPage({ returnTo, appName: returnName(returnTo, baseURL), version: consentVersion, accepted: user.consentVersion === consentVersion, sensitive: user.sensitiveConsent === consentVersion, earlierSensitive: !!user.sensitiveConsent && user.sensitiveConsent !== consentVersion }));
   });
 
   // The user's own account data as a download (#116). No token, no secret: only what the account page already shows,
@@ -218,32 +218,35 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     res.set('Content-Disposition', 'attachment; filename="daysofme-account-data.json"').type('json').send(JSON.stringify(data, null, 2));
   });
 
-  // Records the consent: JSON { sensitive: boolean }. Accepting always covers the terms and the privacy policy of the
-  // current version; `sensitive` is the separate choice for health and body data. Sending { sensitive: false } later
-  // withdraws the sensitive-data consent (the terms stay accepted). Same Origin rule as the revoke route.
+  // Records the consent. JSON { version, sensitive } accepts the terms and the privacy policy of the version the page showed;
+  // `sensitive` is the separate choice for health and body data. A page older than the current version gets a 409, so nobody
+  // accepts a text they have not seen (#154). JSON { withdraw: true } ends the sensitive-data consent and nothing else, from a
+  // page of any version. Same Origin rule as the revoke route.
   app.post('/account/consent', express.json({ limit: '1kb' }), async (req, res) => {
     if (req.get('origin') !== new URL(baseURL).origin) return res.status(403).json({ message: 'This request did not come from the account page.' });
     const current = await session(req);
     if (!current) return res.status(401).json({ message: 'Sign in again to give your consent.' });
-    if (typeof req.body?.sensitive !== 'boolean') return res.status(400).json({ message: 'Choose whether to allow sensitive data.' });
-    const sensitive: boolean = req.body.sensitive;
+    const withdraw = req.body?.withdraw === true;
+    if (!withdraw && typeof req.body?.sensitive !== 'boolean') return res.status(400).json({ message: 'Choose whether to allow sensitive data.' });
+    if (!withdraw && req.body.version !== consentVersion) return res.status(409).json({ message: 'The terms have changed since this page was opened. Reload the page and read the current version first.' });
+    const sensitive = !withdraw && req.body.sensitive === true;
     const user = current.user as { id: string; consentVersion?: string | null; sensitiveConsent?: string | null };
     const wait = consentLimit(user.id);
     if (wait) return void tooMany(req, res, wait);
-    const ctx = await auth.$context;
     const ip = req.get('x-real-ip') ?? null;
-    const record = (document: ConsentRow['document']) => ctx.adapter.create({ model: 'consent', data: { userId: user.id, document, version: consentVersion, acceptedAt: new Date(), ip } });
-    if (user.consentVersion !== consentVersion) {
-      await record('terms');
-      await record('privacy');
-    }
-    if (sensitive && user.sensitiveConsent !== consentVersion) await record('sensitive');
-    if (!sensitive && user.sensitiveConsent) {
-      const open = await ctx.adapter.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: user.id }, { field: 'document', value: 'sensitive' }, { field: 'withdrawnAt', value: null }] });
-      for (const row of open) await ctx.adapter.update({ model: 'consent', where: [{ field: 'id', value: row.id }], update: { withdrawnAt: new Date() } });
-    }
-    await ctx.internalAdapter.updateUser(user.id, { consentVersion, sensitiveConsent: sensitive ? consentVersion : null });
-    securityEvent?.({ type: user.sensitiveConsent && !sensitive ? 'consent.withdrawn' : 'consent.accepted', userId: user.id, ip, userAgent: req.get('user-agent') ?? null, details: { version: consentVersion, sensitive } });
+    // One transaction: the records and the user's state that the gate reads change together or not at all.
+    await (await auth.$context).adapter.transaction(async (db) => {
+      const now = new Date();
+      const accepted: ConsentRow['document'][] = [...(!withdraw && user.consentVersion !== consentVersion ? (['terms', 'privacy'] as const) : []), ...(sensitive && user.sensitiveConsent !== consentVersion ? (['sensitive'] as const) : [])];
+      for (const document of accepted) await db.create({ model: 'consent', data: { userId: user.id, document, version: consentVersion, acceptedAt: now, ip } });
+      if (!sensitive && user.sensitiveConsent) {
+        const open = await db.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: user.id }, { field: 'document', value: 'sensitive' }, { field: 'withdrawnAt', value: null }] });
+        for (const row of open) await db.update({ model: 'consent', where: [{ field: 'id', value: row.id }], update: { withdrawnAt: now } });
+      }
+      await db.update({ model: 'user', where: [{ field: 'id', value: user.id }], update: { ...(withdraw ? {} : { consentVersion }), sensitiveConsent: sensitive ? consentVersion : null, updatedAt: now } });
+    });
+    // A withdrawal with nothing to withdraw is no event.
+    if (!withdraw || user.sensitiveConsent) securityEvent?.({ type: withdraw ? 'consent.withdrawn' : 'consent.accepted', userId: user.id, ip, userAgent: req.get('user-agent') ?? null, details: { version: withdraw ? user.sensitiveConsent : consentVersion, sensitive } });
     res.json({ status: true });
   });
 
