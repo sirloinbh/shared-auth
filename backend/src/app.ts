@@ -5,7 +5,7 @@ import express from 'express';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { appMode, appSensitive, returnMode, returnName } from './apps.js';
 import { CONSENT_VERSION, type ConsentRow, gateProblem } from './consent.js';
-import { type Auth, CLIENT_IP_HEADER, isFreshSession } from './auth.js';
+import { activeSessions, type Auth, authPaths, CLIENT_IP_HEADER, isFreshSession } from './auth.js';
 import { describeDevice } from './devices.js';
 import { aboutPage, accountPage, consentPage, FORM_SCRIPT, PASSKEY_SCRIPT, privacyPage, termsPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
 import { checkProfile } from './profile.js';
@@ -99,6 +99,13 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     });
     next();
   });
+  // An unknown path is answered here: Better Auth would first write a rate-limit row for it (#155). The mount path is compared
+  // too, because Express also matches /API/auth, which Better Auth counts as another path.
+  const isAuthPath = authPaths(auth);
+  app.use('/api/auth', (req, res, next) => {
+    if (req.baseUrl === '/api/auth' && isAuthPath(req.path)) return next();
+    res.status(404).json({ message: 'Not found' });
+  });
   // Better Auth reads the raw body itself, so it is mounted before any body parser.
   app.all('/api/auth/*splat', toNodeHandler(auth));
 
@@ -126,11 +133,6 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   // The browser cookie keeps the lifetime it got at sign-in; the auth pages renew it (#48).
   const renew = async (req: express.Request, res: express.Response, current: { session: { token: string; expiresAt: Date | string } }) =>
     renewSessionCookie(res, (await auth.$context).authCookies.sessionToken, req.headers.cookie, current.session);
-  // Read through the adapter: Better Auth's list-sessions endpoint needs a session younger than a day.
-  const activeSessions = async (userId: string) => {
-    const now = new Date();
-    return (await (await auth.$context).internalAdapter.listSessions(userId)).filter((s) => s.expiresAt > now);
-  };
 
   app.get('/sign-in', async (req, res) => {
     const returnTo = safeReturnTo(query(req.query.returnTo), rootDomain, account);
@@ -151,9 +153,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     if (!current) return res.redirect(303, `/sign-in?returnTo=${encodeURIComponent(account)}`);
     await renew(req, res, current);
     const accounts = await auth.api.listUserAccounts({ headers: fromNodeHeaders(req.headers) });
-    const sessions: SessionRow[] = (await activeSessions(current.user.id))
-      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
-      .map((s) => ({ id: s.id, current: s.id === current.session.id, device: describeDevice(s.userAgent), ip: s.ipAddress ?? null, createdAt: s.createdAt, lastUsedAt: s.updatedAt }));
+    const sessions: SessionRow[] = (await activeSessions(auth, current.user.id)).map((s) => ({ id: s.id, current: s.id === current.session.id, device: describeDevice(s.userAgent), ip: s.ipAddress ?? null, createdAt: s.createdAt, lastUsedAt: s.updatedAt }));
     // Linking, unlinking and deleting need a session younger than freshAge (#43).
     const canUnlink = isFreshSession(current.session.createdAt, (await auth.$context).sessionConfig.freshAge);
     const passkeys = await (await auth.$context).adapter.findMany<PasskeyRow>({ model: 'passkey', where: [{ field: 'userId', value: current.user.id }] });
@@ -174,7 +174,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const current = await session(req);
     if (!current) return res.status(401).json({ message: 'Sign in again to manage your sessions.' });
     const id = typeof req.body?.id === 'string' ? req.body.id : '';
-    const target = (await activeSessions(current.user.id)).find((s) => s.id === id);
+    const target = (await activeSessions(auth, current.user.id)).find((s) => s.id === id);
     if (!target) return res.status(404).json({ message: 'That session has already ended.' });
     if (target.id === current.session.id) return res.status(400).json({ message: 'Use Sign out to end the session on this device.' });
     await auth.api.revokeSession({ body: { token: target.token }, headers: fromNodeHeaders(req.headers) });
@@ -200,7 +200,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const accounts = await auth.api.listUserAccounts({ headers: fromNodeHeaders(req.headers) });
     const consents = await ctx.adapter.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: u.id }] });
     const passkeys = await ctx.adapter.findMany<PasskeyRow>({ model: 'passkey', where: [{ field: 'userId', value: u.id }] });
-    const sessions = await activeSessions(u.id);
+    const sessions = await activeSessions(auth, u.id);
     const data = {
       exportedAt: new Date().toISOString(),
       note: 'Your account data held by the daysofme sign-in service. Each app keeps its own data.',

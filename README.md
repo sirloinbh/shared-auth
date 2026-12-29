@@ -49,6 +49,8 @@ Set in `SESSION` in `backend/src/auth.ts` (#39):
 | `updateAge` | 1 day | A session used after a day gets its database expiry moved forward |
 | `cookieCache` | off | The cache cookie would save database reads only for its `maxAge` after sign-in, and a signed-out or removed session would stay usable that long. `@sirloinbh/auth-client` already caches each successful check for 30 seconds, so a sign-out or a removed email reaches every app within 30 seconds |
 
+The API deletes expired `session` and `verification` rows, and `rateLimit` rows not used for an hour, on start and then every 24 hours (#155, `backend/src/retention.ts`), so an IP address or a user agent does not stay after the session has ended. Better Auth itself removes an expired session only when its cookie comes back. The account page, the export and the internal API read only sessions that have not expired.
+
 ## Passkeys
 
 Built on `@better-auth/passkey` 1.7.15 (pinned; it brings `@simplewebauthn/server` and `@simplewebauthn/browser`). Better Auth's migration creates the `passkey` table on start.
@@ -65,6 +67,8 @@ Of a GitHub or Google account the service keeps the provider's account ID, not i
 ## Request limits
 
 Better Auth's rate limit, set in `RATE_LIMIT` in `backend/src/auth.ts` (#37). It counts requests to `/api/auth/*` per client IP and path, in the database (`rateLimit` table, created by `dist/migrate.js`; a restart or deploy keeps the counts, #33). 429s are counted per IP and sent to shared-security as one `rate_limit.hit` event per IP per minute (IP, count, top paths). Over the limit, the answer is `429` with `X-Retry-After` in seconds.
+
+Better Auth counts a request before it looks for the endpoint, so a made-up path would add a row. A path under `/api/auth` that is not one of its endpoints is therefore answered `404` before Better Auth sees it (#155, `authPaths` in `backend/src/auth.ts`). `/callback/*` accepts only `github` and `google`, and `/reset-password/:token` is not served because there are no passwords. A new endpoint without a path parameter works by itself; one with a parameter must be added there.
 
 | Path under `/api/auth` | Limit |
 |---|---|

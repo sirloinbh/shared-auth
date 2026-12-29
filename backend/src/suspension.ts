@@ -2,7 +2,7 @@
 // Docker network with a service token. A suspension deletes every session of the user and refuses new sign-ins.
 import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
-import type { Auth } from './auth.js';
+import { activeSessions, type Auth } from './auth.js';
 import type { ConsentRow } from './consent.js';
 import type { EmitSecurityEvent } from './security-events.js';
 
@@ -84,8 +84,7 @@ export function internalRouter(auth: Auth, token: string | undefined, log: Suspe
     const accounts = await ctx.adapter.findMany<{ providerId: string; createdAt?: Date | string | null }>({ model: 'account', where: [{ field: 'userId', value: user.id }] });
     const passkeys = await ctx.adapter.findMany<{ id: string }>({ model: 'passkey', where: [{ field: 'userId', value: user.id }] });
     const consents = await ctx.adapter.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: user.id }] });
-    const now = new Date();
-    const sessions = (await ctx.internalAdapter.listSessions(user.id)).filter((s) => s.expiresAt > now);
+    const sessions = await activeSessions(auth, user.id);
     const lastUsed = sessions.reduce<Date | null>((latest, s) => (!latest || s.updatedAt > latest ? s.updatedAt : latest), null);
     res.json({
       id: user.id,
@@ -108,8 +107,7 @@ export function internalRouter(auth: Auth, token: string | undefined, log: Suspe
   router.post('/users/:id/sessions/revoke', async (req, res) => {
     const { ctx, user } = await find(req.params.id);
     if (!user) return void res.status(404).json({ message: 'No such user' });
-    const now = new Date();
-    const revoked = (await ctx.internalAdapter.listSessions(user.id)).filter((s) => s.expiresAt > now).length;
+    const revoked = (await activeSessions(auth, user.id)).length;
     await ctx.internalAdapter.deleteUserSessions(user.id);
     log({ event: 'account_sessions_revoked', userId: user.id, revoked });
     emit?.({ type: 'account.sessions_revoked', userId: user.id, details: { revoked } });
