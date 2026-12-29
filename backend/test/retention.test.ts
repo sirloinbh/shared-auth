@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { createApp } from '../src/app.js';
-import { activeSessions, authPaths, type AuthConfig, createAuth, RATE_LIMIT } from '../src/auth.js';
+import { activeSessions, endpointPaths, type AuthConfig, createAuth, RATE_LIMIT } from '../src/auth.js';
 import { pruneExpired, RATE_LIMIT_ROW_MS } from '../src/retention.js';
 import { listen } from './listen.js';
 
@@ -65,7 +65,7 @@ test('an unknown /api/auth path answers 404 and leaves no rate-limit row; a real
 });
 
 test('every endpoint the pages and the apps use is a known path', () => {
-  const known = authPaths(setup().auth);
+  const known = endpointPaths(setup().auth);
   const used = ['/get-session', '/sign-in/social', '/callback/github', '/callback/google', '/sign-out', '/link-social', '/unlink-account', '/delete-user', '/revoke-other-sessions', '/error',
     '/passkey/generate-register-options', '/passkey/verify-registration', '/passkey/generate-authenticate-options', '/passkey/verify-authentication', '/passkey/delete-passkey'];
   for (const path of used) assert.ok(known(path), path);

@@ -319,7 +319,7 @@ export function createAuth(
  * one row per IP and path, so a path that does not exist must not reach it (#155). Paths with a parameter are left out,
  * because any value would make a row: only the callbacks of the two providers are real, and password resets are not used.
  */
-export function authPaths(auth: Auth): (path: string) => boolean {
+export function endpointPaths(auth: Auth): (path: string) => boolean {
   const paths = new Set(['/callback/github', '/callback/google']);
   for (const endpoint of Object.values(auth.api) as { path?: string }[]) if (endpoint.path && !endpoint.path.includes(':')) paths.add(endpoint.path);
   return (path) => paths.has(path);

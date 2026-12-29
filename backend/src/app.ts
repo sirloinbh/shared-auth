@@ -5,7 +5,7 @@ import express from 'express';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { appMode, appSensitive, returnMode, returnName } from './apps.js';
 import { CONSENT_VERSION, type ConsentRow, gateProblem } from './consent.js';
-import { activeSessions, type Auth, authPaths, CLIENT_IP_HEADER, isFreshSession } from './auth.js';
+import { activeSessions, type Auth, endpointPaths, CLIENT_IP_HEADER, isFreshSession } from './auth.js';
 import { describeDevice } from './devices.js';
 import { aboutPage, accountPage, consentPage, FORM_SCRIPT, PASSKEY_SCRIPT, privacyPage, termsPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
 import { checkProfile } from './profile.js';
@@ -101,9 +101,9 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   });
   // An unknown path is answered here: Better Auth would first write a rate-limit row for it (#155). The mount path is compared
   // too, because Express also matches /API/auth, which Better Auth counts as another path.
-  const isAuthPath = authPaths(auth);
+  const isEndpoint = endpointPaths(auth);
   app.use('/api/auth', (req, res, next) => {
-    if (req.baseUrl === '/api/auth' && isAuthPath(req.path)) return next();
+    if (req.baseUrl === '/api/auth' && isEndpoint(req.path)) return next();
     res.status(404).json({ message: 'Not found' });
   });
   // Better Auth reads the raw body itself, so it is mounted before any body parser.

@@ -68,7 +68,7 @@ Of a GitHub or Google account the service keeps the provider's account ID, not i
 
 Better Auth's rate limit, set in `RATE_LIMIT` in `backend/src/auth.ts` (#37). It counts requests to `/api/auth/*` per client IP and path, in the database (`rateLimit` table, created by `dist/migrate.js`; a restart or deploy keeps the counts, #33). 429s are counted per IP and sent to shared-security as one `rate_limit.hit` event per IP per minute (IP, count, top paths). Over the limit, the answer is `429` with `X-Retry-After` in seconds.
 
-Better Auth counts a request before it looks for the endpoint, so a made-up path would add a row. A path under `/api/auth` that is not one of its endpoints is therefore answered `404` before Better Auth sees it (#155, `authPaths` in `backend/src/auth.ts`). `/callback/*` accepts only `github` and `google`, and `/reset-password/:token` is not served because there are no passwords. A new endpoint without a path parameter works by itself; one with a parameter must be added there.
+Better Auth counts a request before it looks for the endpoint, so a made-up path would add a row. A path under `/api/auth` that is not one of its endpoints is therefore answered `404` before Better Auth sees it (#155, `endpointPaths` in `backend/src/auth.ts`). `/callback/*` accepts only `github` and `google`, and `/reset-password/:token` is not served because there are no passwords. A new endpoint without a path parameter works by itself; one with a parameter must be added there.
 
 | Path under `/api/auth` | Limit |
 |---|---|

@@ -18,7 +18,7 @@ Issue: https://github.com/sirloinbh/shared-auth/issues/155
 |---|---|
 | `backend/src/retention.ts` | `pruneExpired`: deletes expired `session` and `verification` rows and `rateLimit` rows not used for an hour, through Better Auth's adapter |
 | `backend/src/server.ts` | Runs it on start and every 24 hours, next to the sign-in record prune |
-| `backend/src/auth.ts` | `authPaths` (the known endpoints) and `activeSessions` (not expired, last used first) |
+| `backend/src/auth.ts` | `endpointPaths` (the known endpoints) and `activeSessions` (not expired, last used first) |
 | `backend/src/app.ts`, `backend/src/suspension.ts` | 404 for an unknown `/api/auth` path before Better Auth; both use `activeSessions` |
 | `backend/test/retention.test.ts` | The prune, the 100-row cap, unknown paths, and the paths the pages use |
 
