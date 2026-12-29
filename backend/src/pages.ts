@@ -2,6 +2,7 @@ import type { AiUsage } from './ai-usage.js';
 import type { PaymentLine } from './billing-payments.js';
 import type { AppUsage } from './app-summaries.js';
 import { appName } from './apps.js';
+import { CONSENT_VERSION } from './consent.js';
 import { type LegalInfo, missingLegal } from './legal.js';
 
 // The three pages people see: sign in, account (link the other provider, manage passkeys), sign out.
@@ -246,6 +247,8 @@ export type AccountView = {
   donateUrl?: string;
   /** The app the user came from (#158): its address and name, and `here`, this page's absolute address that keeps it. */
   back?: { url: string; appName: string; here: string } | undefined;
+  /** The version of the terms that needs consent now; the consent gate compares with it too. */
+  currentConsent?: string;
 };
 
 const profileForm = (user: { name: string | null; email: string; timeZone?: string | null; locale?: string | null }, self: string) => `<form class="form" data-endpoint="/account/profile" data-done="${escape(self)}#profile">
@@ -329,7 +332,7 @@ export const ACCOUNT_SECTIONS = [
 const section = (id: string, body: string, error?: string) => `<section class="part" id="${id}">\n${body}\n${error === undefined ? '' : `<p class="error" role="alert">${escape(error)}</p>\n`}</section>`;
 const empty = (text: string) => `<p class="hint">${text}</p>`;
 
-export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain, payments, donateUrl, back }: AccountView): string {
+export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain, payments, donateUrl, back, currentConsent = CONSENT_VERSION }: AccountView): string {
   // Every action comes back to this page, and a new sign-in does too, with the app's address kept.
   const self = back?.here ?? '/account';
   const signIn = back ? `/sign-in?returnTo=${encodeURIComponent(back.here)}` : '/sign-in';
@@ -351,8 +354,11 @@ export function accountPage(user: AccountUser, { linked, sessions = [], passkeys
   const unlinkNote = unlinkable && !canUnlink ? `<p class="hint">To unlink a provider, sign in again first: unlinking needs a sign-in from the last day. ${signInAgain('Sign in again')}</p>` : '';
   const isOwner = user.role === 'owner';
   const nav = ACCOUNT_SECTIONS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('\n');
+  // As in the gate (consent.ts): only the current version counts, and the owner needs none.
+  const outdated = !isOwner && user.consentVersion !== currentConsent;
+  const sensitiveText = !user.sensitiveConsent ? 'not allowed' : isOwner || user.sensitiveConsent === currentConsent ? 'allowed' : `allowed for version ${escape(user.sensitiveConsent)} only, so not in use now`;
   const consents = user.consentVersion
-    ? `<ul class="list"><li><span class="grow"><span class="title">Terms and privacy policy</span><span class="meta">accepted version ${escape(user.consentVersion)}</span></span></li><li><span class="grow"><span class="title">Sensitive data (health and body)</span><span class="meta">${user.sensitiveConsent ? 'allowed' : 'not allowed'}</span></span></li></ul>\n<p class="hint"><a href="${escape(consentLink)}">Review or change your consent</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy policy</a></p>`
+    ? `${outdated ? `<p>The terms or the privacy policy have changed: version ${escape(currentConsent)} needs your consent before the apps work again. <a href="${escape(consentLink)}">Read and accept the new version</a></p>\n` : ''}<ul class="list"><li><span class="grow"><span class="title">Terms and privacy policy</span><span class="meta">accepted version ${escape(user.consentVersion)}</span></span></li><li><span class="grow"><span class="title">Sensitive data (health and body)</span><span class="meta">${sensitiveText}</span></span></li></ul>\n<p class="hint"><a href="${escape(consentLink)}">Review or change your consent</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy policy</a></p>`
     : isOwner
       ? empty('The owner account needs no consent record. <a href="/terms">Terms</a> · <a href="/privacy">Privacy policy</a>')
       : empty(`You have not accepted the terms yet. <a href="${escape(consentLink)}">Review and accept</a>`);
@@ -392,13 +398,16 @@ ${button('/api/auth/sign-out', {}, 'Sign out', { done: signIn })}`,
 }
 
 /** The consent page (#103). The terms and privacy texts are placeholders until project-standards#1323 supplies them. */
-export function consentPage({ returnTo, appName, version, accepted, sensitive }: { returnTo: string; appName: string; version: string; accepted: boolean; sensitive: boolean }): string {
+export function consentPage({ returnTo, appName, version, accepted, sensitive, earlierSensitive = false }: { returnTo: string; appName: string; version: string; accepted: boolean; sensitive: boolean; earlierSensitive?: boolean }): string {
+  // The buttons that accept carry the version shown here, so the server can refuse a page that is out of date (#154).
+  const here = `/consent?returnTo=${encodeURIComponent(returnTo)}`;
+  const withdraw = button('/account/consent', { withdraw: true }, 'Withdraw the sensitive-data consent', { done: here });
   const buttons = accepted
     ? `<p class="hint">You accepted version ${escape(version)}. Sensitive data: <strong>${sensitive ? 'allowed' : 'not allowed'}</strong>.</p>
-${sensitive ? button('/account/consent', { sensitive: false }, 'Withdraw the sensitive-data consent', { done: `/consent?returnTo=${encodeURIComponent(returnTo)}` }) : button('/account/consent', { sensitive: true }, 'Allow sensitive data', { done: `/consent?returnTo=${encodeURIComponent(returnTo)}` })}
+${sensitive ? withdraw : button('/account/consent', { version, sensitive: true }, 'Allow sensitive data', { done: here })}
 <p class="hint"><a href="${escape(returnTo)}">Continue to ${escape(appName)}</a></p>`
-    : `${button('/account/consent', { sensitive: false }, 'Agree and continue', { done: returnTo, kind: 'primary' })}
-${button('/account/consent', { sensitive: true }, 'Agree, and allow sensitive data', { done: returnTo })}`;
+    : `${button('/account/consent', { version, sensitive: false }, 'Agree and continue', { done: returnTo, kind: 'primary' })}
+${button('/account/consent', { version, sensitive: true }, 'Agree, and allow sensitive data', { done: returnTo })}${earlierSensitive ? `\n${withdraw}` : ''}`;
   return layout(
     'Consent',
     `<h1>Before you continue</h1>

@@ -3,7 +3,7 @@ import test from 'node:test';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { notifyUserDeleted } from '../src/app-events.js';
 import { createApp } from '../src/app.js';
-import { type AuthConfig, createAuth, listAllUsers, revokeRemovedUsers, syncRoles } from '../src/auth.js';
+import { type AuthConfig, authOptions, createAuth, listAllUsers, revokeRemovedUsers, syncRoles } from '../src/auth.js';
 import { newUserProblem, parseAuthMode, roleFor } from '../src/rules.js';
 import { BASE_URL, sessionCookie, signInWithGitHub } from './github.js';
 import { listen } from './listen.js';
@@ -68,12 +68,22 @@ test('the role reaches the session and cannot be set by a request', async () => 
     const before = await get();
     assert.equal((before.user as { plan?: string }).plan, 'free');
     assert.equal((before.user as { consentVersion?: string | null }).consentVersion ?? null, null);
-    await fetch(`${base}/api/auth/update-user`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE_URL, cookie }, body: JSON.stringify({ role: 'owner', plan: 'pro', consentVersion: '2026-01' }) });
-    const after = (await get()).user as { role: string; plan?: string; consentVersion?: string | null };
-    assert.deepEqual([after.role, after.plan, after.consentVersion ?? null], ['user', 'free', null]);
+    // The profile route is the one way to change the user; update-user is disabled (#139, below).
+    const saved = await fetch(`${base}/account/profile`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE_URL, cookie }, body: JSON.stringify({ name: 'New name', role: 'owner', plan: 'pro', consentVersion: '2026-01', sensitiveConsent: '2026-01', suspendedAt: null, emailVerified: false }) });
+    assert.equal(saved.status, 200);
+    const { name, updatedAt: _new, ...after } = (await get()).user as Record<string, unknown>;
+    const { name: _name, updatedAt: _old, ...unchanged } = before.user as Record<string, unknown>;
+    assert.equal(name, 'New name');
+    assert.deepEqual(after, unchanged);
   } finally {
     server.close();
   }
+});
+
+test('Better Auth takes none of the server-set user fields from a request (#164)', async () => {
+  const fields = authOptions(config, memoryAdapter(newDb()), async () => 0, async () => null).user!.additionalFields!;
+  for (const name of ['role', 'plan', 'consentVersion', 'sensitiveConsent', 'suspendedAt', 'suspendedReason', 'timeZone', 'locale']) assert.equal(fields[name]?.input, false, name);
+  assert.deepEqual(Object.entries(fields).filter(([, f]) => f.input !== false), [], 'a new field is server-set too unless this test says otherwise');
 });
 
 test('on start, users without a role get one from ALLOWED_EMAILS', async () => {
