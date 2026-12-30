@@ -3,6 +3,7 @@ import test from 'node:test';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { createApp } from '../src/app.js';
 import { type AuthConfig, createAuth } from '../src/auth.js';
+import type { PlanReader } from '../src/plan-reader.js';
 import { BASE_URL, sessionCookie, signInWithGitHub } from './github.js';
 import { listen } from './listen.js';
 
@@ -18,12 +19,12 @@ const config: AuthConfig = {
 };
 const CLIENT = { ip: '203.0.113.9', userAgent: 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36' };
 
-async function stack() {
+async function stack(planReader?: PlanReader) {
   const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] };
-  const auth = createAuth(config, memoryAdapter(db), async () => db.user!.length, () => {});
+  const auth = createAuth({ ...config, planReader }, memoryAdapter(db), async () => db.user!.length, () => {});
   const events: Array<{ type: string; userId?: string; details?: unknown }> = [];
   const emit = Object.assign((e: { type: string }) => void events.push(e), { hit: () => {} }) as never;
-  const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {}, internalToken: 'service-token', securityEvent: emit }));
+  const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {}, internalToken: 'service-token', securityEvent: emit, planReader }));
   return { db, base, events, close: () => void server.close() };
 }
 
@@ -51,7 +52,7 @@ test('the admin routes search users, show one user\'s account data and sign them
     const detail = (await (await get(base, `users/${guest.id}`)).json()) as Record<string, unknown>;
     assert.equal(detail.email, 'guest@example.net');
     assert.equal(detail.role, 'user');
-    assert.equal(detail.plan, 'free');
+    assert.ok(!('plan' in detail) && !('plan' in found.users[0]!), 'without billing there is no plan to report');
     assert.equal(detail.suspended, null);
     assert.equal(detail.passkeys, 0);
     assert.deepEqual((detail.signInMethods as Array<{ provider: string }>).map((m) => m.provider), ['github']);
@@ -84,6 +85,29 @@ test('the admin read routes need the token and never answer through the public p
       assert.equal((await get(base, path, { token: 'wrong' })).status, 401);
       assert.equal((await get(base, path, { via: true })).status, 404);
     }
+  } finally {
+    close();
+  }
+});
+
+test('the plan is the one the session shows, from shared-billing (#156)', async () => {
+  const asked: string[] = [];
+  let donor = '';
+  const { db, base, close } = await stack(async (userId) => (asked.push(userId), userId === donor ? 'donor' : 'free'));
+  try {
+    const cookie = sessionCookie(await signInWithGitHub(base, { id: 7, email: 'guest@example.net' }, CLIENT));
+    await signInWithGitHub(base, { id: 1, email: 'owner@example.com' }, { ...CLIENT, ip: '203.0.113.10' });
+    donor = (db.user!.find((u) => (u as { role: string }).role === 'user') as { id: string }).id;
+    const session = (await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie, 'x-real-ip': '203.0.113.200' } })).json()) as { user: { plan: string } };
+    assert.equal(session.user.plan, 'donor');
+
+    assert.equal(((await (await get(base, `users/${donor}`)).json()) as { plan: string }).plan, session.user.plan);
+    const { users } = (await (await get(base, 'users')).json()) as { users: Array<{ email: string; plan: string }> };
+    assert.deepEqual(Object.fromEntries(users.map((u) => [u.email, u.plan])), { 'guest@example.net': 'donor', 'owner@example.com': 'free' });
+    // Only the users of the returned page are looked up.
+    asked.length = 0;
+    await get(base, 'users?limit=1');
+    assert.equal(asked.length, 1);
   } finally {
     close();
   }

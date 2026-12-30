@@ -2,7 +2,9 @@ import type { AiUsage } from './ai-usage.js';
 import type { PaymentLine } from './billing-payments.js';
 import type { AppUsage } from './app-summaries.js';
 import { appName } from './apps.js';
+import { CONSENT_VERSION } from './consent.js';
 import { type LegalInfo, missingLegal } from './legal.js';
+import { DEFAULT_TIME_ZONE, isTimeZone } from './profile.js';
 
 // The three pages people see: sign in, account (link the other provider, manage passkeys), sign out.
 // Plain HTML; the stylesheet and scripts are files of their own (/assets/pages.css, /assets/pages.js,
@@ -47,73 +49,111 @@ ${scripts.map((src) => `<script src="${src}"></script>`).join('\n')}
 </html>`;
 }
 
-// /assets/pages.js: posts JSON to the button's endpoint and follows the provider URL it returns.
-export const SCRIPT = `for (const b of document.querySelectorAll('button[data-endpoint]')) {
-  b.addEventListener('click', async () => {
+// /assets/pages.js: the helpers all three scripts use (it is loaded first), and the buttons: each posts JSON to its endpoint
+// and follows the provider URL it returns. What a failed action says appears in the section of its control (#159).
+export const SCRIPT = `const GENERIC = 'Something went wrong. Try again.';
+const showError = (control, message) => {
+  const part = control.closest('.part');
+  const line = (part && part.querySelector('.error')) || document.querySelector('#error');
+  line.textContent = message;
+  line.scrollIntoView({ block: 'nearest' });
+};
+// Runs one action: the control is off while it runs and on again when it fails, whatever the reason.
+const run = async (control, work) => {
+  for (const line of document.querySelectorAll('.error')) line.textContent = '';
+  control.disabled = true;
+  try {
+    await work();
+  } catch (e) {
+    control.disabled = false;
+    showError(control, (e && e.message) || GENERIC);
+  }
+};
+const request = async (url, init) => {
+  let r;
+  try {
+    r = await fetch(url, { credentials: 'same-origin', ...init });
+  } catch {
+    throw new Error('The sign-in service could not be reached. Check your connection and try again.');
+  }
+  return { ok: r.ok, data: await r.json().catch(() => ({})) };
+};
+const postJson = (url, body) => request(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+// An address that differs from this page only by its #part does not load the page again, so it is reloaded. The control is
+// turned on first, because Firefox keeps a control's state over a reload.
+const leave = (control, url) => {
+  const target = new URL(url, location.href);
+  location.assign(url);
+  if (!target.hash || target.href.split('#')[0] !== location.href.split('#')[0]) return;
+  control.disabled = false;
+  location.reload();
+};
+for (const b of document.querySelectorAll('button[data-endpoint]')) {
+  b.addEventListener('click', () => {
     if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
-    b.disabled = true;
-    const body = JSON.parse(b.dataset.body);
-    const r = await fetch(b.dataset.endpoint, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-    const data = await r.json().catch(() => ({}));
-    if (r.ok && data.url) location.assign(data.url);
-    else if (r.ok && b.dataset.done) location.assign(b.dataset.done);
-    else { b.disabled = false; document.querySelector('#error').textContent = data.code === 'SESSION_NOT_FRESH' || data.code === 'SESSION_EXPIRED' ? 'Sign in again: this needs a sign-in from the last day.' : data.message || 'Something went wrong. Try again.'; }
+    return run(b, async () => {
+      const { ok, data } = await postJson(b.dataset.endpoint, JSON.parse(b.dataset.body));
+      const next = ok && (data.url || b.dataset.done);
+      if (!next) throw new Error(data.code === 'SESSION_NOT_FRESH' || data.code === 'SESSION_EXPIRED' ? 'Sign in again: this needs a sign-in from the last day.' : data.message || GENERIC);
+      leave(b, next);
+    });
   });
 }
+// An error the server put in a section (a failed link) may be below the screen.
+const shown = document.querySelector('.part .error:not(:empty)');
+if (shown) shown.scrollIntoView({ block: 'center' });
 `;
 
-// /assets/forms.js saves forms (#110): a form with data-endpoint posts its fields as JSON.
+// /assets/forms.js saves forms (#110): a form with data-endpoint posts its fields as JSON. It uses the helpers of pages.js.
 export const FORM_SCRIPT = `for (const f of document.querySelectorAll('form[data-endpoint]')) {
-  f.addEventListener('submit', async (e) => {
+  f.addEventListener('submit', (e) => {
     e.preventDefault();
     const submit = f.querySelector('button[type=submit]');
-    if (submit) submit.disabled = true;
-    const r = await fetch(f.dataset.endpoint, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify(Object.fromEntries(new FormData(f))) });
-    const data = await r.json().catch(() => ({}));
-    if (r.ok) location.assign(f.dataset.done || location.pathname);
-    else { if (submit) submit.disabled = false; document.querySelector('#error').textContent = data.message || 'Something went wrong. Try again.'; }
+    return run(submit, async () => {
+      const { ok, data } = await postJson(f.dataset.endpoint, Object.fromEntries(new FormData(f)));
+      if (!ok) throw new Error(data.message || GENERIC);
+      leave(submit, f.dataset.done || location.pathname);
+    });
   });
 }
 // A file input with data-upload sends the chosen file as the raw body (the profile image, #1649).
 for (const input of document.querySelectorAll('input[type=file][data-upload]')) {
-  input.addEventListener('change', async () => {
+  input.addEventListener('change', () => {
     const file = input.files[0];
     if (!file) return;
-    input.disabled = true;
-    const r = await fetch(input.dataset.upload, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file });
-    const data = await r.json().catch(() => ({}));
-    if (r.ok) location.assign(input.dataset.done || location.pathname);
-    else { input.disabled = false; input.value = ''; document.querySelector('#error').textContent = data.message || 'Something went wrong. Try again.'; }
+    return run(input, async () => {
+      const { ok, data } = await request(input.dataset.upload, { method: 'POST', headers: { 'content-type': file.type || 'application/octet-stream' }, body: file });
+      // Emptied either way, so choosing the same file again is a change.
+      input.value = '';
+      if (!ok) throw new Error(data.message || GENERIC);
+      leave(input, input.dataset.done || location.pathname);
+    });
   });
 }
 `;
 
 // Passkey buttons (#54): fetch the WebAuthn options, let the browser create or use the passkey
 // (@simplewebauthn/browser, served at /assets/webauthn.js and loaded first), then send the result back to Better Auth.
-// Served as /assets/passkey.js.
+// Served as /assets/passkey.js. It uses the helpers of pages.js.
 export const PASSKEY_SCRIPT = `const passkeyCall = async (path, init) => {
-  const r = await fetch('/api/auth/passkey/' + path, { credentials: 'same-origin', ...init });
-  const data = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(data.code === 'SESSION_NOT_FRESH' ? 'Sign in again to add a passkey: it needs a sign-in from the last day.' : data.message || 'Something went wrong. Try again.');
+  const { ok, data } = await request('/api/auth/passkey/' + path, init);
+  if (!ok) throw new Error(data.code === 'SESSION_NOT_FRESH' ? 'Sign in again to add a passkey: it needs a sign-in from the last day.' : data.message || GENERIC);
   return data;
 };
 const passkeyPost = (path, body) => passkeyCall(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 for (const b of document.querySelectorAll('button[data-passkey]')) {
-  b.addEventListener('click', async () => {
-    b.disabled = true;
-    try {
-      const register = b.dataset.passkey === 'register';
-      const optionsJSON = await passkeyCall(register ? 'generate-register-options' : 'generate-authenticate-options');
-      const { clientExtensionResults, ...response } = register
-        ? await SimpleWebAuthnBrowser.startRegistration({ optionsJSON })
-        : await SimpleWebAuthnBrowser.startAuthentication({ optionsJSON });
-      await passkeyPost(register ? 'verify-registration' : 'verify-authentication', { response });
-      location.assign(b.dataset.done);
-    } catch (e) {
-      b.disabled = false;
-      document.querySelector('#error').textContent = e && e.name === 'NotAllowedError' ? 'The passkey request was cancelled or timed out.' : (e && e.message) || 'Something went wrong. Try again.';
-    }
-  });
+  b.addEventListener('click', () => run(b, async () => {
+    const register = b.dataset.passkey === 'register';
+    const optionsJSON = await passkeyCall(register ? 'generate-register-options' : 'generate-authenticate-options');
+    const { clientExtensionResults, ...response } = await (register
+      ? SimpleWebAuthnBrowser.startRegistration({ optionsJSON })
+      : SimpleWebAuthnBrowser.startAuthentication({ optionsJSON })
+    ).catch((e) => {
+      throw e && e.name === 'NotAllowedError' ? new Error('The passkey request was cancelled or timed out.') : e;
+    });
+    await passkeyPost(register ? 'verify-registration' : 'verify-authentication', { response });
+    leave(b, b.dataset.done);
+  }));
 }
 `;
 
@@ -152,38 +192,44 @@ ${passkeyButton('sign-in', done, `${KEY_MARK}<span>Sign in with a passkey</span>
 /** One active session on the account page. `device` is already a short name (devices.ts). */
 export type SessionRow = { id: string; current: boolean; device: string; ip: string | null; createdAt: Date; lastUsedAt: Date };
 
-// The owner lives in Seoul (the server's timers use Seoul time too), so times are shown in that zone.
-const TIME = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' });
-const time = (d: Date) => `<time datetime="${d.toISOString()}">${escape(TIME.format(d))}</time>`;
+/** Shows a time of the account page. */
+type ShowTime = (d: Date) => string;
 
-function sessionList(sessions: SessionRow[]): string {
+/** Times in the user's own zone (#160); `zoneNote` names it once above each list, so the rows stay short on a phone. */
+function timesIn(zone: string): { time: ShowTime; zoneNote: string } {
+  const format = new Intl.DateTimeFormat('en-GB', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' });
+  return { time: (d) => `<time datetime="${d.toISOString()}">${escape(format.format(d))}</time>`, zoneNote: `<p class="hint">Times are in ${escape(zone)}.</p>` };
+}
+
+function sessionList(sessions: SessionRow[], self: string, { time, zoneNote }: ReturnType<typeof timesIn>): string {
   const rows = sessions.map(
     (s) => `<li><span class="grow"><span class="title">${escape(s.device)}</span><span class="meta">${s.ip ? `${escape(s.ip)} · ` : ''}signed in ${time(s.createdAt)} · last used ${time(s.lastUsedAt)}</span></span>${
-      s.current ? '<span class="badge">This device</span>' : button('/account/sessions/revoke', { id: s.id }, 'Sign out', { done: '/account', kind: 'small' })
+      s.current ? '<span class="badge">This device</span>' : button('/account/sessions/revoke', { id: s.id }, 'Sign out', { done: self, kind: 'small' })
     }</li>`,
   );
   const others = sessions.filter((s) => !s.current).length;
   return `<h2>Active sessions</h2>
+${zoneNote}
 <ul class="list">
 ${rows.join('\n')}
 </ul>
-${others > 1 ? button('/api/auth/revoke-other-sessions', {}, 'Sign out other devices', { done: '/account' }) : ''}`;
+${others > 1 ? button('/api/auth/revoke-other-sessions', {}, 'Sign out other devices', { done: self }) : ''}`;
 }
 
 /** A passkey registered on /account, as the account page lists it. */
 export type PasskeyRow = { id: string; name: string | null; createdAt: Date };
 
-function passkeyList(passkeys: PasskeyRow[], canAdd: boolean): string {
+function passkeyList(passkeys: PasskeyRow[], canAdd: boolean, self: string, signIn: string, { time, zoneNote }: ReturnType<typeof timesIn>): string {
   const rows = passkeys.map(
     (k) =>
-      `<li><span class="grow"><span class="title">${escape(k.name || 'Passkey')}</span><span class="meta">added ${time(k.createdAt)}</span></span>${button('/api/auth/passkey/delete-passkey', { id: k.id }, 'Remove', { done: '/account', kind: 'small' })}</li>`,
+      `<li><span class="grow"><span class="title">${escape(k.name || 'Passkey')}</span><span class="meta">added ${time(k.createdAt)}</span></span>${button('/api/auth/passkey/delete-passkey', { id: k.id }, 'Remove', { done: self, kind: 'small' })}</li>`,
   );
   return `<h2>Passkeys</h2>
-<p class="lead">A passkey signs you in if GitHub and Google are both unavailable. Add one on each device you use.</p>
+<p class="lead">A passkey signs you in if GitHub and Google are both unavailable. Add one on each device you use.</p>${rows.length ? `\n${zoneNote}` : ''}
 <ul class="list">
 ${rows.join('\n') || '<li><span class="grow muted">No passkey yet</span></li>'}
 </ul>
-${canAdd ? passkeyButton('register', '/account', 'Add a passkey', 'small') : `<p class="hint">Sign in again to add a passkey: it needs a sign-in from the last day. ${button('/api/auth/sign-out', {}, 'Sign in again', { done: '/sign-in', kind: 'link' })}</p>`}`;
+${canAdd ? passkeyButton('register', self, 'Add a passkey', 'small') : `<p class="hint">Sign in again to add a passkey: it needs a sign-in from the last day. ${button('/api/auth/sign-out', {}, 'Sign in again', { done: signIn, kind: 'link' })}</p>`}`;
 }
 
 /** A linked provider: Better Auth's account row id (what unlink-account takes) and the provider. */
@@ -206,9 +252,15 @@ export type AccountView = {
   payments?: PaymentLine[] | null;
   /** Where to donate (shared-billing's /donate); the link is shown only with `payments` */
   donateUrl?: string;
+  /** The app the user came from (#158): its address and name, and `here`, this page's absolute address that keeps it. */
+  back?: { url: string; appName: string; here: string } | undefined;
+  /** The version of the terms that needs consent now; the consent gate compares with it too. */
+  currentConsent?: string;
+  /** The operator's contact address (legal.ts), for refund requests; null while it is not set. */
+  contactEmail?: string | null;
 };
 
-const profileForm = (user: { name: string | null; email: string; timeZone?: string | null; locale?: string | null }) => `<form class="form" data-endpoint="/account/profile" data-done="/account#profile">
+const profileForm = (user: { name: string | null; email: string; timeZone?: string | null; locale?: string | null }, self: string) => `<form class="form" data-endpoint="/account/profile" data-done="${escape(self)}#profile">
 <label>Display name<input name="name" value="${escape(user.name ?? '')}" maxlength="60" required autocomplete="name" /></label>
 <label>Time zone<input name="timeZone" value="${escape(user.timeZone ?? 'Asia/Seoul')}" list="zones" required /></label>
 <datalist id="zones">${ZONES.map((z) => `<option value="${z}"></option>`).join('')}</datalist>
@@ -216,11 +268,12 @@ const profileForm = (user: { name: string | null; email: string; timeZone?: stri
 <button type="submit" class="small">Save profile</button>
 </form>
 <p class="hint">Apps use these for names, dates and times.</p>
-<label class="file">Profile image (PNG or JPEG, up to 1 MB)<input type="file" accept="image/png,image/jpeg" data-upload="/account/avatar" data-done="/account#profile" /></label>
-${button('/account/profile', { removeImage: true }, 'Remove image', { done: '/account#profile', kind: 'small' })}
+<label class="file">Profile image (PNG or JPEG, up to 1 MB)<input type="file" accept="image/png,image/jpeg" data-upload="/account/avatar" data-done="${escape(self)}#profile" /></label>
+${button('/account/profile', { removeImage: true }, 'Remove image', { done: `${self}#profile`, kind: 'small' })}
 <p class="hint">Without an upload, your image comes from GitHub or Google.</p>`;
 
-const ZONES = Intl.supportedValuesOf('timeZone');
+// The runtime's list has no UTC, which is a common choice.
+const ZONES = ['UTC', ...Intl.supportedValuesOf('timeZone').filter((zone) => zone !== 'UTC')];
 
 /** The signed-in user as the account center shows it. */
 export type AccountUser = { name: string | null; email: string; timeZone?: string | null; locale?: string | null; role?: string | null; plan?: string | null; consentVersion?: string | null; sensitiveConsent?: string | null };
@@ -242,8 +295,11 @@ function appsSection(apps: AppUsage[] | undefined, rootDomain = 'daysofme.com'):
 const won = (n: number) => `${n.toLocaleString('en-US')} KRW`;
 const STATUS_TEXT: Record<string, string> = { paid: 'Paid', pending: 'Not completed', failed: 'Failed', review: 'Being checked' };
 
-/** The plan and payments section: the plan, then each donation with its status, any refund and the PortOne receipt (#1628). */
-function planSection(plan: string | null | undefined, payments: PaymentLine[] | null | undefined, donateUrl: string | undefined): string {
+/**
+ * The plan and payments section: the plan, then each donation with its status, any refund and the PortOne receipt (#1628).
+ * The terms have no refund rules yet, so it names whom to ask instead of pointing to them (#167).
+ */
+function planSection(plan: string | null | undefined, payments: PaymentLine[] | null | undefined, donateUrl: string | undefined, contactEmail: string | null | undefined): string {
   const head = `<h2>Plan and payments</h2>\n<ul class="list"><li><span class="grow"><span class="title">Current plan</span></span><span class="badge">${escape(plan ?? 'free')}</span></li></ul>`;
   if (payments === undefined) return `${head}\n${empty('Payments will appear here when paid plans exist.')}`;
   const donate = donateUrl && /^https?:\/\//.test(donateUrl) ? `<p class="hint"><a href="${escape(donateUrl)}">Make a donation</a></p>` : '';
@@ -257,7 +313,8 @@ function planSection(plan: string | null | undefined, payments: PaymentLine[] | 
       return `<li><span class="grow"><span class="title">Donation ${won(p.amount)}</span><span class="meta"><time datetime="${escape(p.createdAt)}">${escape(p.createdAt.slice(0, 10))}</time> · ${escape(STATUS_TEXT[p.status] ?? p.status)}${refund}</span></span>${receipt}</li>`;
     })
     .join('\n');
-  return `${head}\n<ul class="list">\n${rows}\n</ul>\n${donate}${empty('Cards are handled by PortOne; this site never sees your card number. Refunds follow the terms.')}`;
+  const refunds = contactEmail ? ` To ask for a refund, write to <a href="mailto:${escape(contactEmail)}">${escape(contactEmail)}</a>.` : '';
+  return `${head}\n<ul class="list">\n${rows}\n</ul>\n${donate}${empty(`Cards are handled by PortOne; this site never sees your card number.${refunds}`)}`;
 }
 
 const tokens = (n: number) => n.toLocaleString('en-US');
@@ -285,10 +342,16 @@ export const ACCOUNT_SECTIONS = [
   ['plan', 'Plan'],
 ] as const;
 
-const section = (id: string, body: string) => `<section class="part" id="${id}">\n${body}\n</section>`;
+/** One block of the account page. `error` adds the line where the section's own actions report a problem (#159). */
+const section = (id: string, body: string, error?: string) => `<section class="part" id="${id}">\n${body}\n${error === undefined ? '' : `<p class="error" role="alert">${escape(error)}</p>\n`}</section>`;
 const empty = (text: string) => `<p class="hint">${text}</p>`;
 
-export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain, payments, donateUrl }: AccountView): string {
+export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain, payments, donateUrl, back, currentConsent = CONSENT_VERSION, contactEmail }: AccountView): string {
+  // Every action comes back to this page, and a new sign-in does too, with the app's address kept.
+  const self = back?.here ?? '/account';
+  const signIn = back ? `/sign-in?returnTo=${encodeURIComponent(back.here)}` : '/sign-in';
+  const consentLink = back ? `/consent?returnTo=${encodeURIComponent(back.here)}` : '/consent';
+  const times = timesIn(user.timeZone && isTimeZone(user.timeZone) ? user.timeZone : DEFAULT_TIME_ZONE);
   // The last provider can never be unlinked: it is the only way to sign in.
   const unlinkable = linked.length > 1;
   const rows = PROVIDERS.map((p) => {
@@ -296,64 +359,70 @@ export function accountPage(user: AccountUser, { linked, sessions = [], passkeys
     const action = !account
       ? !canUnlink
         ? ''
-        : button('/api/auth/link-social', { provider: p.id, callbackURL: '/account', errorCallbackURL: '/account' }, `Link ${escape(p.label)}`, { kind: 'small' })
-      : `<span class="badge">Linked</span>${unlinkable && canUnlink ? button('/api/auth/unlink-account', { accountId: account.id }, `Unlink ${escape(p.label)}`, { done: '/account', kind: 'small' }) : ''}`;
+        : button('/api/auth/link-social', { provider: p.id, callbackURL: self, errorCallbackURL: self }, `Link ${escape(p.label)}`, { kind: 'small' })
+      : `<span class="badge">Linked</span>${unlinkable && canUnlink ? button('/api/auth/unlink-account', { accountId: account.id }, `Unlink ${escape(p.label)}`, { done: self, kind: 'small' }) : ''}`;
     return `<li>${p.mark}<span class="grow">${escape(p.label)}</span>${action}</li>`;
   }).join('\n');
-  const signInAgain = (label: string) => button('/api/auth/sign-out', {}, label, { done: '/sign-in', kind: 'link' });
+  const signInAgain = (label: string) => button('/api/auth/sign-out', {}, label, { done: signIn, kind: 'link' });
   const linkable = PROVIDERS.some((p) => !linked.some((a) => a.providerId === p.id));
   const linkNote = linkable && !canUnlink ? `<p class="hint">Linking needs a sign-in from the last day. ${signInAgain('Sign in again to link')}</p>` : '';
   const unlinkNote = unlinkable && !canUnlink ? `<p class="hint">To unlink a provider, sign in again first: unlinking needs a sign-in from the last day. ${signInAgain('Sign in again')}</p>` : '';
   const isOwner = user.role === 'owner';
   const nav = ACCOUNT_SECTIONS.map(([id, label]) => `<a href="#${id}">${label}</a>`).join('\n');
+  // As in the gate (consent.ts): only the current version counts, and the owner needs none.
+  const outdated = !isOwner && user.consentVersion !== currentConsent;
+  const sensitiveText = !user.sensitiveConsent ? 'not allowed' : isOwner || user.sensitiveConsent === currentConsent ? 'allowed' : `allowed for version ${escape(user.sensitiveConsent)} only, so not in use now`;
   const consents = user.consentVersion
-    ? `<ul class="list"><li><span class="grow"><span class="title">Terms and privacy policy</span><span class="meta">accepted version ${escape(user.consentVersion)}</span></span></li><li><span class="grow"><span class="title">Sensitive data (health and body)</span><span class="meta">${user.sensitiveConsent ? 'allowed' : 'not allowed'}</span></span></li></ul>\n<p class="hint"><a href="/consent">Review or change your consent</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy policy</a></p>`
+    ? `${outdated ? `<p>The terms or the privacy policy have changed: version ${escape(currentConsent)} needs your consent before the apps work again. <a href="${escape(consentLink)}">Read and accept the new version</a></p>\n` : ''}<ul class="list"><li><span class="grow"><span class="title">Terms and privacy policy</span><span class="meta">accepted version ${escape(user.consentVersion)}</span></span></li><li><span class="grow"><span class="title">Sensitive data (health and body)</span><span class="meta">${sensitiveText}</span></span></li></ul>\n<p class="hint"><a href="${escape(consentLink)}">Review or change your consent</a> · <a href="/terms">Terms</a> · <a href="/privacy">Privacy policy</a></p>`
     : isOwner
       ? empty('The owner account needs no consent record. <a href="/terms">Terms</a> · <a href="/privacy">Privacy policy</a>')
-      : empty('You have not accepted the terms yet. <a href="/consent">Review and accept</a>');
+      : empty(`You have not accepted the terms yet. <a href="${escape(consentLink)}">Review and accept</a>`);
   const remove = isOwner
     ? ''
-    : section('delete', `<h2>Delete my account</h2>\n<p class="hint">This removes your account and tells every app to delete your data. It cannot be undone.</p>\n${canUnlink ? button('/api/auth/delete-user', {}, 'Delete my account', { done: '/sign-in', kind: 'danger', confirm: 'Delete your account and all your data in every app? This cannot be undone.' }) : `<p class="hint">Deleting needs a sign-in from the last day. ${signInAgain('Sign in again to delete your account')}</p>`}`);
+    : section('delete', `<h2>Delete my account</h2>\n<p class="hint">This removes your account and tells every app to delete your data. It cannot be undone.</p>\n${canUnlink ? button('/api/auth/delete-user', {}, 'Delete my account', { done: '/sign-in', kind: 'danger', confirm: 'Delete your account and all your data in every app? This cannot be undone.' }) : `<p class="hint">Deleting needs a sign-in from the last day. ${signInAgain('Sign in again to delete your account')}</p>`}`, '');
   return layout(
     'Account',
-    `<h1>${escape(user.name ?? user.email)}</h1>
+    `${back ? `<p class="back"><a href="${escape(back.url)}">Back to ${escape(back.appName)}</a></p>\n` : ''}<h1>${escape(user.name ?? user.email)}</h1>
 <p class="lead">${escape(user.email)}</p>
 <nav class="tabs" aria-label="Account sections">
 ${nav}
 </nav>
 ${section('profile', `<h2>Profile</h2>
 <ul class="list"><li><span class="grow"><span class="title">${escape(user.name ?? user.email)}</span><span class="meta">${escape(user.email)}</span></span><span class="badge">${isOwner ? 'Owner' : 'User'}</span></li></ul>
-${profileForm(user)}`)}
+${profileForm(user, self)}`, '')}
 ${section('sign-in', `<h2>Sign-in methods</h2>
 <ul class="list">
 ${rows}
 </ul>
 ${linkNote}
 ${unlinkNote}
-${passkeyList(passkeys, canUnlink)}`)}
-${section('sessions', sessions.length ? sessionList(sessions) : '<h2>Active sessions</h2>' + empty('No other sessions.'))}
+${passkeyList(passkeys, canUnlink, self, signIn, times)}`, error ?? '')}
+${section('sessions', sessions.length ? sessionList(sessions, self, times) : '<h2>Active sessions</h2>' + empty('No other sessions.'), '')}
 ${section('consents', `<h2>Consents</h2>\n${consents}`)}
 ${section('data', `<h2>My data</h2>\n<p class="hint"><a href="/account/export">Download my account data</a> (JSON). Each app will add its own export. Deleting your account is at the bottom of this page.</p>`)}
 ${section('apps', appsSection(appUsage, rootDomain))}
 ${section('ai', aiSection(aiUsage))}
-${section('plan', planSection(user.plan, payments, donateUrl))}
+${section('plan', planSection(user.plan, payments, donateUrl, contactEmail))}
 ${remove}
-${button('/api/auth/sign-out', {}, 'Sign out', { done: '/sign-in' })}`,
+${button('/api/auth/sign-out', {}, 'Sign out', { done: signIn })}`,
     'This account signs you in to every daysofme app.',
-    error,
+    '',
     PASSKEY_PAGE_SCRIPTS,
     true,
   );
 }
 
-/** The consent page (#103). The terms and privacy texts are placeholders until project-standards#1323 supplies them. */
-export function consentPage({ returnTo, appName, version, accepted, sensitive }: { returnTo: string; appName: string; version: string; accepted: boolean; sensitive: boolean }): string {
+/** The consent page (#103). The texts it links to are termsPage and privacyPage below. */
+export function consentPage({ returnTo, appName, version, accepted, sensitive, earlierSensitive = false }: { returnTo: string; appName: string; version: string; accepted: boolean; sensitive: boolean; earlierSensitive?: boolean }): string {
+  // The buttons that accept carry the version shown here, so the server can refuse a page that is out of date (#154).
+  const here = `/consent?returnTo=${encodeURIComponent(returnTo)}`;
+  const withdraw = button('/account/consent', { withdraw: true }, 'Withdraw the sensitive-data consent', { done: here });
   const buttons = accepted
     ? `<p class="hint">You accepted version ${escape(version)}. Sensitive data: <strong>${sensitive ? 'allowed' : 'not allowed'}</strong>.</p>
-${sensitive ? button('/account/consent', { sensitive: false }, 'Withdraw the sensitive-data consent', { done: `/consent?returnTo=${encodeURIComponent(returnTo)}` }) : button('/account/consent', { sensitive: true }, 'Allow sensitive data', { done: `/consent?returnTo=${encodeURIComponent(returnTo)}` })}
+${sensitive ? withdraw : button('/account/consent', { version, sensitive: true }, 'Allow sensitive data', { done: here })}
 <p class="hint"><a href="${escape(returnTo)}">Continue to ${escape(appName)}</a></p>`
-    : `${button('/account/consent', { sensitive: false }, 'Agree and continue', { done: returnTo, kind: 'primary' })}
-${button('/account/consent', { sensitive: true }, 'Agree, and allow sensitive data', { done: returnTo })}`;
+    : `${button('/account/consent', { version, sensitive: false }, 'Agree and continue', { done: returnTo, kind: 'primary' })}
+${button('/account/consent', { version, sensitive: true }, 'Agree, and allow sensitive data', { done: returnTo })}${earlierSensitive ? `\n${withdraw}` : ''}`;
   return layout(
     'Consent',
     `<h1>Before you continue</h1>

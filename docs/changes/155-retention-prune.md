@@ -31,4 +31,6 @@ Issue: https://github.com/sirloinbh/shared-auth/issues/155
 
 The first start after the deploy deletes the expired rows collected so far. None of them can sign anyone in. `deploy/deploy.sh` dumps the database before each deploy, so the rows can be read from that dump; a revert of the commit stops the prune.
 
-Not checked: the prune on PostgreSQL. The tests use the in-memory adapter.
+The owner agreed to this deletion on 2026-12-30.
+
+`backend/test/postgres.test.ts` runs the prune on PostgreSQL 17 in CI: it deletes the expired rows, keeps the open ones, and changes the row count of no other table.
