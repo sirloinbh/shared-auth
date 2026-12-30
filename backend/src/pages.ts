@@ -4,6 +4,7 @@ import type { AppUsage } from './app-summaries.js';
 import { appName } from './apps.js';
 import { CONSENT_VERSION } from './consent.js';
 import { type LegalInfo, missingLegal } from './legal.js';
+import { DEFAULT_TIME_ZONE, isTimeZone } from './profile.js';
 
 // The three pages people see: sign in, account (link the other provider, manage passkeys), sign out.
 // Plain HTML; the stylesheet and scripts are files of their own (/assets/pages.css, /assets/pages.js,
@@ -191,11 +192,16 @@ ${passkeyButton('sign-in', done, `${KEY_MARK}<span>Sign in with a passkey</span>
 /** One active session on the account page. `device` is already a short name (devices.ts). */
 export type SessionRow = { id: string; current: boolean; device: string; ip: string | null; createdAt: Date; lastUsedAt: Date };
 
-// The owner lives in Seoul (the server's timers use Seoul time too), so times are shown in that zone.
-const TIME = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' });
-const time = (d: Date) => `<time datetime="${d.toISOString()}">${escape(TIME.format(d))}</time>`;
+/** Shows a time of the account page. */
+type ShowTime = (d: Date) => string;
 
-function sessionList(sessions: SessionRow[], self: string): string {
+/** Times in the user's own zone (#160); `zoneNote` names it once above each list, so the rows stay short on a phone. */
+function timesIn(zone: string): { time: ShowTime; zoneNote: string } {
+  const format = new Intl.DateTimeFormat('en-GB', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' });
+  return { time: (d) => `<time datetime="${d.toISOString()}">${escape(format.format(d))}</time>`, zoneNote: `<p class="hint">Times are in ${escape(zone)}.</p>` };
+}
+
+function sessionList(sessions: SessionRow[], self: string, { time, zoneNote }: ReturnType<typeof timesIn>): string {
   const rows = sessions.map(
     (s) => `<li><span class="grow"><span class="title">${escape(s.device)}</span><span class="meta">${s.ip ? `${escape(s.ip)} · ` : ''}signed in ${time(s.createdAt)} · last used ${time(s.lastUsedAt)}</span></span>${
       s.current ? '<span class="badge">This device</span>' : button('/account/sessions/revoke', { id: s.id }, 'Sign out', { done: self, kind: 'small' })
@@ -203,6 +209,7 @@ function sessionList(sessions: SessionRow[], self: string): string {
   );
   const others = sessions.filter((s) => !s.current).length;
   return `<h2>Active sessions</h2>
+${zoneNote}
 <ul class="list">
 ${rows.join('\n')}
 </ul>
@@ -212,13 +219,13 @@ ${others > 1 ? button('/api/auth/revoke-other-sessions', {}, 'Sign out other dev
 /** A passkey registered on /account, as the account page lists it. */
 export type PasskeyRow = { id: string; name: string | null; createdAt: Date };
 
-function passkeyList(passkeys: PasskeyRow[], canAdd: boolean, self: string, signIn: string): string {
+function passkeyList(passkeys: PasskeyRow[], canAdd: boolean, self: string, signIn: string, { time, zoneNote }: ReturnType<typeof timesIn>): string {
   const rows = passkeys.map(
     (k) =>
       `<li><span class="grow"><span class="title">${escape(k.name || 'Passkey')}</span><span class="meta">added ${time(k.createdAt)}</span></span>${button('/api/auth/passkey/delete-passkey', { id: k.id }, 'Remove', { done: self, kind: 'small' })}</li>`,
   );
   return `<h2>Passkeys</h2>
-<p class="lead">A passkey signs you in if GitHub and Google are both unavailable. Add one on each device you use.</p>
+<p class="lead">A passkey signs you in if GitHub and Google are both unavailable. Add one on each device you use.</p>${rows.length ? `\n${zoneNote}` : ''}
 <ul class="list">
 ${rows.join('\n') || '<li><span class="grow muted">No passkey yet</span></li>'}
 </ul>
@@ -263,7 +270,8 @@ const profileForm = (user: { name: string | null; email: string; timeZone?: stri
 ${button('/account/profile', { removeImage: true }, 'Remove image', { done: `${self}#profile`, kind: 'small' })}
 <p class="hint">Without an upload, your image comes from GitHub or Google.</p>`;
 
-const ZONES = Intl.supportedValuesOf('timeZone');
+// The runtime's list has no UTC, which is a common choice.
+const ZONES = ['UTC', ...Intl.supportedValuesOf('timeZone').filter((zone) => zone !== 'UTC')];
 
 /** The signed-in user as the account center shows it. */
 export type AccountUser = { name: string | null; email: string; timeZone?: string | null; locale?: string | null; role?: string | null; plan?: string | null; consentVersion?: string | null; sensitiveConsent?: string | null };
@@ -337,6 +345,7 @@ export function accountPage(user: AccountUser, { linked, sessions = [], passkeys
   const self = back?.here ?? '/account';
   const signIn = back ? `/sign-in?returnTo=${encodeURIComponent(back.here)}` : '/sign-in';
   const consentLink = back ? `/consent?returnTo=${encodeURIComponent(back.here)}` : '/consent';
+  const times = timesIn(user.timeZone && isTimeZone(user.timeZone) ? user.timeZone : DEFAULT_TIME_ZONE);
   // The last provider can never be unlinked: it is the only way to sign in.
   const unlinkable = linked.length > 1;
   const rows = PROVIDERS.map((p) => {
@@ -381,8 +390,8 @@ ${rows}
 </ul>
 ${linkNote}
 ${unlinkNote}
-${passkeyList(passkeys, canUnlink, self, signIn)}`, error ?? '')}
-${section('sessions', sessions.length ? sessionList(sessions, self) : '<h2>Active sessions</h2>' + empty('No other sessions.'), '')}
+${passkeyList(passkeys, canUnlink, self, signIn, times)}`, error ?? '')}
+${section('sessions', sessions.length ? sessionList(sessions, self, times) : '<h2>Active sessions</h2>' + empty('No other sessions.'), '')}
 ${section('consents', `<h2>Consents</h2>\n${consents}`)}
 ${section('data', `<h2>My data</h2>\n<p class="hint"><a href="/account/export">Download my account data</a> (JSON). Each app will add its own export. Deleting your account is at the bottom of this page.</p>`)}
 ${section('apps', appsSection(appUsage, rootDomain))}
