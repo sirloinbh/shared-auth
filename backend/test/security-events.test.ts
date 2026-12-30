@@ -3,6 +3,7 @@ import test from 'node:test';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { createApp } from '../src/app.js';
 import { type AuthConfig, createAuth } from '../src/auth.js';
+import { CONSENT_VERSION } from '../src/consent.js';
 import { createEventSender, signInSecurityEvent } from '../src/security-events.js';
 import { BASE_URL, sessionCookie, signInWithGitHub } from './github.js';
 import { listen } from './listen.js';
@@ -104,8 +105,8 @@ test('each account action produces its event', async () => {
 
     const post = (path: string, body: unknown, headers: Record<string, string> = {}) => fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) });
     intake.received.length = 0;
-    assert.equal((await post('/account/consent', { sensitive: true }, { cookie, origin: BASE_URL })).status, 200);
-    assert.equal((await post('/account/consent', { sensitive: false }, { cookie, origin: BASE_URL })).status, 200);
+    assert.equal((await post('/account/consent', { version: CONSENT_VERSION, sensitive: true }, { cookie, origin: BASE_URL })).status, 200);
+    assert.equal((await post('/account/consent', { withdraw: true }, { cookie, origin: BASE_URL })).status, 200);
     assert.deepEqual(await types(), ['consent.accepted', 'consent.withdrawn']);
 
     intake.received.length = 0;
