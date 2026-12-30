@@ -8,6 +8,7 @@ import { createPool } from './db.js';
 import { pgAvatarStore } from './avatar.js';
 import { alertErrorLine, newDeviceWatcher, pgSeenStore, pruneSeen } from './new-device.js';
 import { snsConfigFrom, snsSender } from './sns.js';
+import { pruneExpired } from './retention.js';
 import { closeGracefully, drainEvents } from './shutdown.js';
 import { createRateLimitEvents } from './rate-limit-events.js';
 import { loadLegal, missingLegal } from './legal.js';
@@ -45,7 +46,7 @@ const legal = loadLegal();
 if (config.mode === 'open' && missingLegal(legal).length) console.warn(`WARNING: AUTH_MODE is open but ${missingLegal(legal).join(', ')} is not set, so the terms and privacy policy show as a draft`);
 const noReceivers = noReceiversWarning(config.mode, config.appEventUrls);
 if (noReceivers) console.warn(noReceivers);
-const app = createApp(auth, { legal, appsDelete: !!config.appEventUrls?.length, baseURL: config.baseURL, rootDomain: config.rootDomain, internalToken: config.internalToken, securityEvent, rateLimits, payments: config.paymentsReader, donateUrl: config.donateUrl, avatars: pgAvatarStore(pool), appSummaries: Object.keys(config.summaryApps).length ? createSummaryReader({ apps: config.summaryApps }) : undefined, aiUsage: config.aiUsageUrl ? createAiUsageReader({ url: config.aiUsageUrl }) : undefined, ping: async () => void (await pool.query('select 1')) });
+const app = createApp(auth, { legal, appsDelete: !!config.appEventUrls?.length, baseURL: config.baseURL, rootDomain: config.rootDomain, internalToken: config.internalToken, securityEvent, rateLimits, payments: config.paymentsReader, donateUrl: config.donateUrl, planReader: config.planReader, avatars: pgAvatarStore(pool), appSummaries: Object.keys(config.summaryApps).length ? createSummaryReader({ apps: config.summaryApps }) : undefined, aiUsage: config.aiUsageUrl ? createAiUsageReader({ url: config.aiUsageUrl }) : undefined, ping: async () => void (await pool.query('select 1')) });
 
 console.log(`sign-up mode: ${config.mode}`);
 const changedRoles = await syncRoles(auth, config.allowedEmails);
@@ -56,8 +57,15 @@ if (revoked) console.log(`signed out ${revoked} user(s) no longer in ALLOWED_EMA
 
 // Sign-in records are kept 12 months (#138): prune on start and then daily, so a long-running process keeps to it.
 const prune = () => pruneSeen(pool).then((n) => n && console.log(`deleted ${n} sign-in record(s) older than 12 months`), (err: unknown) => console.error('pruning sign-in records failed', err));
-void prune();
-setInterval(() => void prune(), 24 * 60 * 60 * 1000).unref();
+// Expired sessions, verification rows and old rate-limit rows hold IP addresses and go on the same schedule (#155).
+const pruneRows = () =>
+  pruneExpired(auth).then(
+    ({ sessions, verifications, rateLimits: limits }) => sessions + verifications + limits > 0 && console.log(`deleted ${sessions} expired session(s), ${verifications} expired verification row(s) and ${limits} old rate-limit row(s)`),
+    (err: unknown) => console.error('pruning expired rows failed', err),
+  );
+const daily = () => void Promise.all([prune(), pruneRows()]);
+daily();
+setInterval(daily, 24 * 60 * 60 * 1000).unref();
 
 const server = app.listen(config.port, () => console.log(`auth http://localhost:${config.port}`));
 

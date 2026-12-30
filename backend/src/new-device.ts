@@ -7,7 +7,7 @@ import type { SignInEvent } from './signin-log.js';
 
 export type SeenKind = 'ip' | 'device';
 
-/** Remembers what a user signed in from. remember() returns true the first time it sees a value. */
+/** Remembers what a user signed in from, and when it was last used. remember() returns true the first time it sees a value. */
 export type SeenStore = { remember: (userId: string, kind: SeenKind, valueHash: string) => Promise<boolean> };
 
 /** Sends one alert text to the owner. */
@@ -41,6 +41,7 @@ export const SEEN_TABLE_SQL = `create table if not exists sign_in_seen (
   kind text not null,
   value_hash text not null,
   first_seen timestamptz not null default now(),
+  last_seen timestamptz not null default now(),
   primary key (user_id, kind, value_hash),
   constraint sign_in_seen_user_id_fkey foreign key (user_id) references "user" (id) on delete cascade
 )`;
@@ -59,17 +60,33 @@ export const SEEN_FK_SQL = `do $$ begin
   end if;
 end $$`;
 
-/** Deletes rows older than the retention period. Returns how many were deleted. */
+/**
+ * For a table made before last_seen existed (#157): adds the column and fills it from first_seen, the only use known. The
+ * default is set last, so a row written by the previous version of the service during the deploy gets the current time.
+ */
+export const SEEN_LAST_SQL = `do $$ begin
+  if not exists (select 1 from pg_attribute where attrelid = 'sign_in_seen'::regclass and attname = 'last_seen' and not attisdropped) then
+    alter table sign_in_seen add column last_seen timestamptz;
+    update sign_in_seen set last_seen = first_seen;
+    alter table sign_in_seen alter column last_seen set default now(), alter column last_seen set not null;
+  end if;
+end $$`;
+
+/** Deletes rows not used within the retention period (#157: a device in regular use stays known). Returns how many were deleted. */
 export async function pruneSeen(pool: Pick<pg.Pool, 'query'>): Promise<number> {
-  const r = await pool.query('delete from sign_in_seen where first_seen < now() - make_interval(days => $1)', [SEEN_RETENTION_DAYS]);
+  const r = await pool.query('delete from sign_in_seen where last_seen < now() - make_interval(days => $1)', [SEEN_RETENTION_DAYS]);
   return r.rowCount ?? 0;
 }
 
-export function pgSeenStore(pool: pg.Pool): SeenStore {
+export function pgSeenStore(pool: Pick<pg.Pool, 'query'>): SeenStore {
   return {
     remember: async (userId, kind, valueHash) => {
-      const r = await pool.query('insert into sign_in_seen (user_id, kind, value_hash) values ($1, $2, $3) on conflict do nothing', [userId, kind, valueHash]);
-      return r.rowCount === 1;
+      // A new row gets the same now() in both columns; a known one keeps its first_seen.
+      const r = await pool.query<{ first: boolean }>(
+        'insert into sign_in_seen (user_id, kind, value_hash) values ($1, $2, $3) on conflict (user_id, kind, value_hash) do update set last_seen = now() returning first_seen = last_seen as first',
+        [userId, kind, valueHash],
+      );
+      return r.rows[0]?.first === true;
     },
   };
 }

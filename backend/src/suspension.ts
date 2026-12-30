@@ -2,8 +2,9 @@
 // Docker network with a service token. A suspension deletes every session of the user and refuses new sign-ins.
 import { timingSafeEqual } from 'node:crypto';
 import express from 'express';
-import type { Auth } from './auth.js';
+import { activeSessions, type Auth } from './auth.js';
 import type { ConsentRow } from './consent.js';
+import type { PlanReader } from './plan-reader.js';
 import type { EmitSecurityEvent } from './security-events.js';
 
 export type SuspensionLog = (line: Record<string, unknown>) => void;
@@ -22,7 +23,6 @@ type UserRow = {
   name?: string | null;
   image?: string | null;
   role?: string | null;
-  plan?: string | null;
   timeZone?: string | null;
   locale?: string | null;
   createdAt?: Date | string | null;
@@ -45,9 +45,13 @@ export const isSuspended = (user: { suspendedAt?: Date | string | null } | null 
  *   GET  /internal/users?q=&limit=                            → { users: [{ id, email, name, role, plan, suspended, createdAt }] }   (#1661)
  *   GET  /internal/users/:id                                  → the account data of one user, never app content
  *   POST /internal/users/:id/sessions/revoke                  → { status: true, revoked: <count> }
+ *
+ * `plan` is shared-billing's answer, as in the session (#156), and is left out while billing is not configured: nothing
+ * writes the plan of the user row.
  */
-export function internalRouter(auth: Auth, token: string | undefined, log: SuspensionLog = consoleLog, emit?: EmitSecurityEvent) {
+export function internalRouter(auth: Auth, token: string | undefined, log: SuspensionLog = consoleLog, emit?: EmitSecurityEvent, planReader?: PlanReader) {
   const router = express.Router();
+  const planOf = async (userId: string) => (planReader ? { plan: await planReader(userId) } : {});
   router.use((req, res, next) => {
     if (!token || req.get('x-real-ip')) return void res.status(404).json({ message: 'Not found' });
     const given = /^Bearer (.+)$/.exec(req.get('authorization') ?? '')?.[1];
@@ -74,7 +78,7 @@ export function internalRouter(auth: Auth, token: string | undefined, log: Suspe
       if (byId) found.set((byId as UserRow).id, byId as UserRow);
       for (const u of await ctx.adapter.findMany<UserRow>({ model: 'user', where: [{ field: 'email', value: q.toLowerCase(), operator: 'contains' }], limit, sortBy })) found.set(u.id, u);
     }
-    const users = [...found.values()].slice(0, limit).map((u) => ({ id: u.id, email: u.email ?? null, name: u.name ?? null, role: u.role ?? 'user', plan: u.plan ?? 'free', suspended: isSuspended(u), createdAt: iso(u.createdAt) }));
+    const users = await Promise.all([...found.values()].slice(0, limit).map(async (u) => ({ id: u.id, email: u.email ?? null, name: u.name ?? null, role: u.role ?? 'user', ...(await planOf(u.id)), suspended: isSuspended(u), createdAt: iso(u.createdAt) })));
     res.json({ users });
   });
 
@@ -84,8 +88,7 @@ export function internalRouter(auth: Auth, token: string | undefined, log: Suspe
     const accounts = await ctx.adapter.findMany<{ providerId: string; createdAt?: Date | string | null }>({ model: 'account', where: [{ field: 'userId', value: user.id }] });
     const passkeys = await ctx.adapter.findMany<{ id: string }>({ model: 'passkey', where: [{ field: 'userId', value: user.id }] });
     const consents = await ctx.adapter.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: user.id }] });
-    const now = new Date();
-    const sessions = (await ctx.internalAdapter.listSessions(user.id)).filter((s) => s.expiresAt > now);
+    const sessions = await activeSessions(auth, user.id);
     const lastUsed = sessions.reduce<Date | null>((latest, s) => (!latest || s.updatedAt > latest ? s.updatedAt : latest), null);
     res.json({
       id: user.id,
@@ -93,7 +96,7 @@ export function internalRouter(auth: Auth, token: string | undefined, log: Suspe
       name: user.name ?? null,
       image: user.image ?? null,
       role: user.role ?? 'user',
-      plan: user.plan ?? 'free',
+      ...(await planOf(user.id)),
       timeZone: user.timeZone ?? null,
       locale: user.locale ?? null,
       createdAt: iso(user.createdAt),
@@ -108,8 +111,7 @@ export function internalRouter(auth: Auth, token: string | undefined, log: Suspe
   router.post('/users/:id/sessions/revoke', async (req, res) => {
     const { ctx, user } = await find(req.params.id);
     if (!user) return void res.status(404).json({ message: 'No such user' });
-    const now = new Date();
-    const revoked = (await ctx.internalAdapter.listSessions(user.id)).filter((s) => s.expiresAt > now).length;
+    const revoked = (await activeSessions(auth, user.id)).length;
     await ctx.internalAdapter.deleteUserSessions(user.id);
     log({ event: 'account_sessions_revoked', userId: user.id, revoked });
     emit?.({ type: 'account.sessions_revoked', userId: user.id, details: { revoked } });

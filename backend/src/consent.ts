@@ -6,7 +6,7 @@ import type { BetterAuthPlugin } from 'better-auth';
  * The version of the terms and the privacy policy that users accept. Raise it when either text changes
  * (project-standards#1323): every user without a consent record for the new version is asked again.
  */
-export const CONSENT_VERSION = '2026-12-29';
+export const CONSENT_VERSION = '2026-12-30';
 
 /** The documents a consent record can name. */
 export const DOCUMENTS = ['terms', 'privacy', 'sensitive'] as const;

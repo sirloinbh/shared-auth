@@ -9,7 +9,7 @@ The account page, the terms and the privacy policy said that deleting an account
 | `backend/src/pages.ts` | `DELETION`: two sets of texts. Without a configured receiver the pages say that only the sign-in account is deleted, and to ask the contact for the app data |
 | `backend/src/app.ts`, `backend/src/server.ts` | `appsDelete` is true when `APP_EVENT_URLS` has an address; the start log warns in open mode without one |
 | `backend/src/auth.ts` | A deletion that no app is told about logs `user_deleted` as a warning |
-| `backend/src/consent.ts` | `CONSENT_VERSION` 2026-12-29, because the text changed. The owner is exempt from the consent gate |
+| `backend/src/consent.ts` | `CONSENT_VERSION` 2026-12-30 (the day it goes live), because the text changed. The owner is exempt from the consent gate |
 | `backend/test/legal.test.ts`, `open-signup.test.ts`, `pages.test.ts` | Both sets of texts, the warnings, the new confirm question |
 
 ## Decision

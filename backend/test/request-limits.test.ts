@@ -3,6 +3,7 @@ import test from 'node:test';
 import { memoryAdapter } from 'better-auth/adapters/memory';
 import { createApp } from '../src/app.js';
 import { type AuthConfig, createAuth } from '../src/auth.js';
+import { CONSENT_VERSION } from '../src/consent.js';
 import { createLimiter } from '../src/request-limits.js';
 import { BASE_URL, sessionCookie, signInWithGitHub } from './github.js';
 import { listen } from './listen.js';
@@ -54,7 +55,7 @@ test('a burst on the account pages or the avatar route answers 429 per client IP
 test('saving the consent choice is limited per user', async () => {
   await serve(async (base, db) => {
     const cookie = sessionCookie(await signInWithGitHub(base, { id: 7, email: 'guest@example.net' }, { ip: '203.0.113.9', userAgent: 'test' }));
-    const save = (sensitive: boolean, ip: string) => fetch(`${base}/account/consent`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE_URL, cookie, 'x-real-ip': ip }, body: JSON.stringify({ sensitive }) });
+    const save = (sensitive: boolean, ip: string) => fetch(`${base}/account/consent`, { method: 'POST', headers: { 'content-type': 'application/json', origin: BASE_URL, cookie, 'x-real-ip': ip }, body: JSON.stringify(sensitive ? { version: CONSENT_VERSION, sensitive } : { withdraw: true }) });
     for (let i = 0; i < 10; i++) assert.equal((await save(i % 2 === 0, '203.0.113.9')).status, 200);
     const rows = db.consent!.length;
     assert.equal((await save(true, '203.0.113.99')).status, 429, 'a new address does not reset it');

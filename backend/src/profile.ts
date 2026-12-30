@@ -3,6 +3,20 @@
 export const DEFAULT_TIME_ZONE = 'Asia/Seoul';
 export const DEFAULT_LOCALE = 'ko';
 
+/**
+ * True for a zone name the runtime can format, also one that `Intl.supportedValuesOf` leaves out (UTC, Asia/Kolkata) (#160).
+ * An offset such as +09:00 is not a name: it knows no daylight saving time, and not every app's database reads it the same way.
+ */
+export function isTimeZone(zone: string): boolean {
+  if (!/^[A-Za-z]/.test(zone)) return false;
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export type ProfileInput = { name?: unknown; timeZone?: unknown; locale?: unknown; removeImage?: unknown };
 export type ProfileUpdate = { name?: string; timeZone?: string; locale?: string; image?: null };
 
@@ -17,7 +31,7 @@ export function checkProfile(input: ProfileInput): { update: ProfileUpdate } | {
   }
   if (input.timeZone !== undefined) {
     const zone = typeof input.timeZone === 'string' ? input.timeZone : '';
-    if (!zone || !Intl.supportedValuesOf('timeZone').includes(zone)) return { problem: 'Choose a time zone from the list, such as Asia/Seoul.' };
+    if (!isTimeZone(zone)) return { problem: 'Use a time zone name such as Asia/Seoul or UTC.' };
     update.timeZone = zone;
   }
   if (input.locale !== undefined) {

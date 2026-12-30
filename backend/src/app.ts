@@ -5,7 +5,7 @@ import express from 'express';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { appMode, appSensitive, returnMode, returnName } from './apps.js';
 import { CONSENT_VERSION, type ConsentRow, gateProblem } from './consent.js';
-import { type Auth, CLIENT_IP_HEADER, isFreshSession } from './auth.js';
+import { activeSessions, type Auth, endpointPaths, CLIENT_IP_HEADER, isFreshSession } from './auth.js';
 import { describeDevice } from './devices.js';
 import { aboutPage, accountPage, consentPage, FORM_SCRIPT, PASSKEY_SCRIPT, privacyPage, termsPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
 import { checkProfile } from './profile.js';
@@ -17,9 +17,10 @@ import { internalRouter } from './suspension.js';
 import { type AvatarStore, checkAvatar, MAX_AVATAR_BYTES, memoryAvatarStore } from './avatar.js';
 import type { AiUsageReader } from './ai-usage.js';
 import type { PaymentsReader } from './billing-payments.js';
+import type { PlanReader } from './plan-reader.js';
 import type { AppSummariesReader } from './app-summaries.js';
 import { stripMetadata } from './image-metadata.js';
-import { requestLog } from './request-log.js';
+import { requestErrorLine, requestLog } from './request-log.js';
 import { renewSessionCookie } from './session-cookie.js';
 import { linkErrorMessage, refusalMessage, safeReturnTo } from './rules.js';
 import { STYLES } from './styles.js';
@@ -44,9 +45,9 @@ export const CONTENT_SECURITY_POLICY = [
 // The browser half of the passkey flow (#54), served from the installed package instead of a CDN.
 const WEBAUTHN_JS = readFileSync(join(dirname(createRequire(import.meta.url).resolve('@simplewebauthn/browser')), '..', 'dist', 'bundle', 'index.umd.min.js'), 'utf8');
 
-export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; rateLimits?: RateLimitEvents | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined; avatars?: AvatarStore | undefined; payments?: PaymentsReader | undefined; donateUrl?: string | undefined; appsDelete?: boolean };
+export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; rateLimits?: RateLimitEvents | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined; avatars?: AvatarStore | undefined; payments?: PaymentsReader | undefined; donateUrl?: string | undefined; planReader?: PlanReader | undefined; appsDelete?: boolean };
 
-export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, rateLimits = createRateLimitEvents((event) => securityEvent?.(event)), legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries, avatars = memoryAvatarStore(), payments: paymentsReader, donateUrl, appsDelete = false }: AppOptions) {
+export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, rateLimits = createRateLimitEvents((event) => securityEvent?.(event)), legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries, avatars = memoryAvatarStore(), payments: paymentsReader, donateUrl, planReader, appsDelete = false }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -70,7 +71,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   app.use(requestLog);
 
   // Suspend and restore, for shared-security only (#106): private network and a service token.
-  app.use('/internal', internalRouter(auth, internalToken, undefined, securityEvent));
+  app.use('/internal', internalRouter(auth, internalToken, undefined, securityEvent, planReader));
 
   // A session check from the private network (no X-Real-IP, which the public proxy always sets) is gated here; a request
   // through the proxy is a browser's and goes straight to Better Auth and its rate limit. An app's check names the app in
@@ -99,6 +100,13 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     });
     next();
   });
+  // An unknown path is answered here: Better Auth would first write a rate-limit row for it (#155). The mount path is compared
+  // too, because Express also matches /API/auth, which Better Auth counts as another path.
+  const isEndpoint = endpointPaths(auth);
+  app.use('/api/auth', (req, res, next) => {
+    if (req.baseUrl === '/api/auth' && isEndpoint(req.path)) return next();
+    res.status(404).json({ message: 'Not found' });
+  });
   // Better Auth reads the raw body itself, so it is mounted before any body parser.
   app.all('/api/auth/*splat', toNodeHandler(auth));
 
@@ -126,11 +134,6 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   // The browser cookie keeps the lifetime it got at sign-in; the auth pages renew it (#48).
   const renew = async (req: express.Request, res: express.Response, current: { session: { token: string; expiresAt: Date | string } }) =>
     renewSessionCookie(res, (await auth.$context).authCookies.sessionToken, req.headers.cookie, current.session);
-  // Read through the adapter: Better Auth's list-sessions endpoint needs a session younger than a day.
-  const activeSessions = async (userId: string) => {
-    const now = new Date();
-    return (await (await auth.$context).internalAdapter.listSessions(userId)).filter((s) => s.expiresAt > now);
-  };
 
   app.get('/sign-in', async (req, res) => {
     const returnTo = safeReturnTo(query(req.query.returnTo), rootDomain, account);
@@ -147,13 +150,14 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   });
 
   app.get('/account', async (req, res) => {
+    // An app links here with its own address in returnTo, and the page links back to it (#158).
+    const returnTo = safeReturnTo(query(req.query.returnTo), rootDomain, account);
+    const back = new URL(returnTo).origin === new URL(baseURL).origin ? undefined : { url: returnTo, appName: returnName(returnTo, baseURL), here: `${account}?returnTo=${encodeURIComponent(returnTo)}` };
     const current = await session(req);
-    if (!current) return res.redirect(303, `/sign-in?returnTo=${encodeURIComponent(account)}`);
+    if (!current) return res.redirect(303, `/sign-in?returnTo=${encodeURIComponent(back?.here ?? account)}`);
     await renew(req, res, current);
     const accounts = await auth.api.listUserAccounts({ headers: fromNodeHeaders(req.headers) });
-    const sessions: SessionRow[] = (await activeSessions(current.user.id))
-      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
-      .map((s) => ({ id: s.id, current: s.id === current.session.id, device: describeDevice(s.userAgent), ip: s.ipAddress ?? null, createdAt: s.createdAt, lastUsedAt: s.updatedAt }));
+    const sessions: SessionRow[] = (await activeSessions(auth, current.user.id)).map((s) => ({ id: s.id, current: s.id === current.session.id, device: describeDevice(s.userAgent), ip: s.ipAddress ?? null, createdAt: s.createdAt, lastUsedAt: s.updatedAt }));
     // Linking, unlinking and deleting need a session younger than freshAge (#43).
     const canUnlink = isFreshSession(current.session.createdAt, (await auth.$context).sessionConfig.freshAge);
     const passkeys = await (await auth.$context).adapter.findMany<PasskeyRow>({ model: 'passkey', where: [{ field: 'userId', value: current.user.id }] });
@@ -161,7 +165,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     res.type('html').send(
       accountPage(
         { name: current.user.name ?? null, email: current.user.email, ...(({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }) => ({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }))(current.user as { role?: string; plan?: string; consentVersion?: string; sensitiveConsent?: string; timeZone?: string; locale?: string }) },
-        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage, appUsage, rootDomain, payments, appsDelete, ...(paymentsReader && donateUrl ? { donateUrl } : {}) },
+        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage, appUsage, rootDomain, payments, appsDelete, back, currentConsent: consentVersion, contactEmail: legal.contactEmail, ...(paymentsReader && donateUrl ? { donateUrl } : {}) },
       ),
     );
   });
@@ -174,7 +178,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const current = await session(req);
     if (!current) return res.status(401).json({ message: 'Sign in again to manage your sessions.' });
     const id = typeof req.body?.id === 'string' ? req.body.id : '';
-    const target = (await activeSessions(current.user.id)).find((s) => s.id === id);
+    const target = (await activeSessions(auth, current.user.id)).find((s) => s.id === id);
     if (!target) return res.status(404).json({ message: 'That session has already ended.' });
     if (target.id === current.session.id) return res.status(400).json({ message: 'Use Sign out to end the session on this device.' });
     await auth.api.revokeSession({ body: { token: target.token }, headers: fromNodeHeaders(req.headers) });
@@ -187,7 +191,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const current = await session(req);
     if (!current) return res.redirect(303, `/sign-in?returnTo=${encodeURIComponent(returnTo)}`);
     const user = current.user as { consentVersion?: string | null; sensitiveConsent?: string | null };
-    res.type('html').send(consentPage({ returnTo, appName: returnName(returnTo, baseURL), version: consentVersion, accepted: user.consentVersion === consentVersion, sensitive: user.sensitiveConsent === consentVersion }));
+    res.type('html').send(consentPage({ returnTo, appName: returnName(returnTo, baseURL), version: consentVersion, accepted: user.consentVersion === consentVersion, sensitive: user.sensitiveConsent === consentVersion, earlierSensitive: !!user.sensitiveConsent && user.sensitiveConsent !== consentVersion }));
   });
 
   // The user's own account data as a download (#116). No token, no secret: only what the account page already shows,
@@ -200,7 +204,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const accounts = await auth.api.listUserAccounts({ headers: fromNodeHeaders(req.headers) });
     const consents = await ctx.adapter.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: u.id }] });
     const passkeys = await ctx.adapter.findMany<PasskeyRow>({ model: 'passkey', where: [{ field: 'userId', value: u.id }] });
-    const sessions = await activeSessions(u.id);
+    const sessions = await activeSessions(auth, u.id);
     const data = {
       exportedAt: new Date().toISOString(),
       note: 'Your account data held by the daysofme sign-in service. Each app keeps its own data.',
@@ -215,32 +219,35 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     res.set('Content-Disposition', 'attachment; filename="daysofme-account-data.json"').type('json').send(JSON.stringify(data, null, 2));
   });
 
-  // Records the consent: JSON { sensitive: boolean }. Accepting always covers the terms and the privacy policy of the
-  // current version; `sensitive` is the separate choice for health and body data. Sending { sensitive: false } later
-  // withdraws the sensitive-data consent (the terms stay accepted). Same Origin rule as the revoke route.
+  // Records the consent. JSON { version, sensitive } accepts the terms and the privacy policy of the version the page showed;
+  // `sensitive` is the separate choice for health and body data. A page older than the current version gets a 409, so nobody
+  // accepts a text they have not seen (#154). JSON { withdraw: true } ends the sensitive-data consent and nothing else, from a
+  // page of any version. Same Origin rule as the revoke route.
   app.post('/account/consent', express.json({ limit: '1kb' }), async (req, res) => {
     if (req.get('origin') !== new URL(baseURL).origin) return res.status(403).json({ message: 'This request did not come from the account page.' });
     const current = await session(req);
     if (!current) return res.status(401).json({ message: 'Sign in again to give your consent.' });
-    if (typeof req.body?.sensitive !== 'boolean') return res.status(400).json({ message: 'Choose whether to allow sensitive data.' });
-    const sensitive: boolean = req.body.sensitive;
+    const withdraw = req.body?.withdraw === true;
+    if (!withdraw && typeof req.body?.sensitive !== 'boolean') return res.status(400).json({ message: 'Choose whether to allow sensitive data.' });
+    if (!withdraw && req.body.version !== consentVersion) return res.status(409).json({ message: 'The terms have changed since this page was opened. Reload the page and read the current version first.' });
+    const sensitive = !withdraw && req.body.sensitive === true;
     const user = current.user as { id: string; consentVersion?: string | null; sensitiveConsent?: string | null };
     const wait = consentLimit(user.id);
     if (wait) return void tooMany(req, res, wait);
-    const ctx = await auth.$context;
     const ip = req.get('x-real-ip') ?? null;
-    const record = (document: ConsentRow['document']) => ctx.adapter.create({ model: 'consent', data: { userId: user.id, document, version: consentVersion, acceptedAt: new Date(), ip } });
-    if (user.consentVersion !== consentVersion) {
-      await record('terms');
-      await record('privacy');
-    }
-    if (sensitive && user.sensitiveConsent !== consentVersion) await record('sensitive');
-    if (!sensitive && user.sensitiveConsent) {
-      const open = await ctx.adapter.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: user.id }, { field: 'document', value: 'sensitive' }, { field: 'withdrawnAt', value: null }] });
-      for (const row of open) await ctx.adapter.update({ model: 'consent', where: [{ field: 'id', value: row.id }], update: { withdrawnAt: new Date() } });
-    }
-    await ctx.internalAdapter.updateUser(user.id, { consentVersion, sensitiveConsent: sensitive ? consentVersion : null });
-    securityEvent?.({ type: user.sensitiveConsent && !sensitive ? 'consent.withdrawn' : 'consent.accepted', userId: user.id, ip, userAgent: req.get('user-agent') ?? null, details: { version: consentVersion, sensitive } });
+    // One transaction: the records and the user's state that the gate reads change together or not at all.
+    await (await auth.$context).adapter.transaction(async (db) => {
+      const now = new Date();
+      const accepted: ConsentRow['document'][] = [...(!withdraw && user.consentVersion !== consentVersion ? (['terms', 'privacy'] as const) : []), ...(sensitive && user.sensitiveConsent !== consentVersion ? (['sensitive'] as const) : [])];
+      for (const document of accepted) await db.create({ model: 'consent', data: { userId: user.id, document, version: consentVersion, acceptedAt: now, ip } });
+      if (!sensitive && user.sensitiveConsent) {
+        const open = await db.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: user.id }, { field: 'document', value: 'sensitive' }, { field: 'withdrawnAt', value: null }] });
+        for (const row of open) await db.update({ model: 'consent', where: [{ field: 'id', value: row.id }], update: { withdrawnAt: now } });
+      }
+      await db.update({ model: 'user', where: [{ field: 'id', value: user.id }], update: { ...(withdraw ? {} : { consentVersion }), sensitiveConsent: sensitive ? consentVersion : null, updatedAt: now } });
+    });
+    // A withdrawal with nothing to withdraw is no event.
+    if (!withdraw || user.sensitiveConsent) securityEvent?.({ type: withdraw ? 'consent.withdrawn' : 'consent.accepted', userId: user.id, ip, userAgent: req.get('user-agent') ?? null, details: { version: withdraw ? user.sensitiveConsent : consentVersion, sensitive } });
     res.json({ status: true });
   });
 
@@ -305,9 +312,12 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   // Express's own 404 page sets `Content-Security-Policy: default-src 'none'`, replacing the policy above; the ZAP scan flags it (#104).
   app.use((_req, res) => void res.status(404).type('text/plain').send('Not found'));
   // Errors answer JSON with the normal headers too, not Express's HTML page (which also replaces the policy). A body over the upload limit is a 413.
+  // Only a 500 is logged with its reason (#153); the answer never carries it.
   app.use((err: { status?: number; type?: string }, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     if (err.type === 'entity.too.large') return void res.status(413).json({ message: 'The image is larger than 1 MB.' });
-    res.status(err.status && err.status >= 400 && err.status < 500 ? err.status : 500).json({ message: 'Something went wrong. Try again.' });
+    const clientError = err.status && err.status >= 400 && err.status < 500 ? err.status : undefined;
+    if (!clientError) console.error(requestErrorLine(err, res.locals.requestId));
+    res.status(clientError ?? 500).json({ message: 'Something went wrong. Try again.' });
   });
   return app;
 }

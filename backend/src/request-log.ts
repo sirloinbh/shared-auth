@@ -36,3 +36,20 @@ export function requestLog(req: Request, res: Response, next: NextFunction) {
   });
   next();
 }
+
+/**
+ * The line that says why a request ended in a 500 (#153), with the same request ID as its request line. The event name is
+ * the one of the apps' managed error handler. No stack trace, and the message is cut: it is for finding the cause, not a dump.
+ */
+export function requestErrorLine(err: unknown, requestId: string | undefined, now = new Date()): string {
+  const code = (err as { code?: unknown } | null | undefined)?.code;
+  return JSON.stringify({
+    time: now.toISOString(),
+    level: 'error',
+    event: 'request_error',
+    requestId,
+    name: err instanceof Error ? err.name : typeof err,
+    ...(typeof code === 'string' || typeof code === 'number' ? { code } : {}),
+    message: (err instanceof Error ? err.message : String(err)).slice(0, 200),
+  });
+}
