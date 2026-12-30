@@ -45,9 +45,9 @@ export const CONTENT_SECURITY_POLICY = [
 // The browser half of the passkey flow (#54), served from the installed package instead of a CDN.
 const WEBAUTHN_JS = readFileSync(join(dirname(createRequire(import.meta.url).resolve('@simplewebauthn/browser')), '..', 'dist', 'bundle', 'index.umd.min.js'), 'utf8');
 
-export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; rateLimits?: RateLimitEvents | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined; avatars?: AvatarStore | undefined; payments?: PaymentsReader | undefined; donateUrl?: string | undefined; planReader?: PlanReader | undefined };
+export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; rateLimits?: RateLimitEvents | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined; avatars?: AvatarStore | undefined; payments?: PaymentsReader | undefined; donateUrl?: string | undefined; planReader?: PlanReader | undefined; appsDelete?: boolean };
 
-export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, rateLimits = createRateLimitEvents((event) => securityEvent?.(event)), legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries, avatars = memoryAvatarStore(), payments: paymentsReader, donateUrl, planReader }: AppOptions) {
+export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, rateLimits = createRateLimitEvents((event) => securityEvent?.(event)), legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries, avatars = memoryAvatarStore(), payments: paymentsReader, donateUrl, planReader, appsDelete = false }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -165,7 +165,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     res.type('html').send(
       accountPage(
         { name: current.user.name ?? null, email: current.user.email, ...(({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }) => ({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }))(current.user as { role?: string; plan?: string; consentVersion?: string; sensitiveConsent?: string; timeZone?: string; locale?: string }) },
-        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage, appUsage, rootDomain, payments, back, currentConsent: consentVersion, contactEmail: legal.contactEmail, ...(paymentsReader && donateUrl ? { donateUrl } : {}) },
+        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage, appUsage, rootDomain, payments, appsDelete, back, currentConsent: consentVersion, contactEmail: legal.contactEmail, ...(paymentsReader && donateUrl ? { donateUrl } : {}) },
       ),
     );
   });
@@ -304,8 +304,8 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
 
   // Public pages the Google consent screen asks for (#77): no session, no scripts.
   app.get('/about', (_req, res) => void res.type('html').send(aboutPage()));
-  app.get('/terms', (_req, res) => void res.type('html').send(termsPage(legal, consentVersion)));
-  app.get('/privacy', (_req, res) => void res.type('html').send(privacyPage(legal, consentVersion)));
+  app.get('/terms', (_req, res) => void res.type('html').send(termsPage(legal, consentVersion, appsDelete)));
+  app.get('/privacy', (_req, res) => void res.type('html').send(privacyPage(legal, consentVersion, appsDelete)));
 
   app.get('/', (_req, res) => res.redirect(303, '/account'));
 
