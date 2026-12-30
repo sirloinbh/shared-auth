@@ -199,6 +199,8 @@ npm test            # tsx --test; Better Auth's in-memory adapter, no database n
 npm run typecheck
 ```
 
+`backend/test/postgres.test.ts` runs the migration, a sign-in and sign-out, the consent and the known devices on a real PostgreSQL (#199). It is skipped unless `TEST_DATABASE_URL` names a server where it may create a database, for example `postgres://postgres@127.0.0.1:5432/postgres`; it drops that database at the end. `npm run migrate:ci` runs the built migration (`npm run build` first) on `DATABASE_URL` with test settings, for the central CI.
+
 A full local run needs Docker and a filled `.env`: `docker compose up --build`, then `http://localhost:8110/sign-in`. On SIGTERM (`docker compose stop`, or a deploy replacing the container) the API stops taking requests, lets open ones finish for up to 5 seconds, closes the database pool, and exits; `init: true` in `compose.yaml` forwards the signal to node. GitHub and Google send the browser back only to the registered `https://auth.daysofme.com` callbacks, so a real sign-in works only on the server.
 
 ## Server deploy [User]
