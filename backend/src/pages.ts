@@ -256,6 +256,8 @@ export type AccountView = {
   back?: { url: string; appName: string; here: string } | undefined;
   /** The version of the terms that needs consent now; the consent gate compares with it too. */
   currentConsent?: string;
+  /** The operator's contact address (legal.ts), for refund requests; null while it is not set. */
+  contactEmail?: string | null;
 };
 
 const profileForm = (user: { name: string | null; email: string; timeZone?: string | null; locale?: string | null }, self: string) => `<form class="form" data-endpoint="/account/profile" data-done="${escape(self)}#profile">
@@ -293,8 +295,11 @@ function appsSection(apps: AppUsage[] | undefined, rootDomain = 'daysofme.com'):
 const won = (n: number) => `${n.toLocaleString('en-US')} KRW`;
 const STATUS_TEXT: Record<string, string> = { paid: 'Paid', pending: 'Not completed', failed: 'Failed', review: 'Being checked' };
 
-/** The plan and payments section: the plan, then each donation with its status, any refund and the PortOne receipt (#1628). */
-function planSection(plan: string | null | undefined, payments: PaymentLine[] | null | undefined, donateUrl: string | undefined): string {
+/**
+ * The plan and payments section: the plan, then each donation with its status, any refund and the PortOne receipt (#1628).
+ * The terms have no refund rules yet, so it names whom to ask instead of pointing to them (#167).
+ */
+function planSection(plan: string | null | undefined, payments: PaymentLine[] | null | undefined, donateUrl: string | undefined, contactEmail: string | null | undefined): string {
   const head = `<h2>Plan and payments</h2>\n<ul class="list"><li><span class="grow"><span class="title">Current plan</span></span><span class="badge">${escape(plan ?? 'free')}</span></li></ul>`;
   if (payments === undefined) return `${head}\n${empty('Payments will appear here when paid plans exist.')}`;
   const donate = donateUrl && /^https?:\/\//.test(donateUrl) ? `<p class="hint"><a href="${escape(donateUrl)}">Make a donation</a></p>` : '';
@@ -308,7 +313,8 @@ function planSection(plan: string | null | undefined, payments: PaymentLine[] | 
       return `<li><span class="grow"><span class="title">Donation ${won(p.amount)}</span><span class="meta"><time datetime="${escape(p.createdAt)}">${escape(p.createdAt.slice(0, 10))}</time> · ${escape(STATUS_TEXT[p.status] ?? p.status)}${refund}</span></span>${receipt}</li>`;
     })
     .join('\n');
-  return `${head}\n<ul class="list">\n${rows}\n</ul>\n${donate}${empty('Cards are handled by PortOne; this site never sees your card number. Refunds follow the terms.')}`;
+  const refunds = contactEmail ? ` To ask for a refund, write to <a href="mailto:${escape(contactEmail)}">${escape(contactEmail)}</a>.` : '';
+  return `${head}\n<ul class="list">\n${rows}\n</ul>\n${donate}${empty(`Cards are handled by PortOne; this site never sees your card number.${refunds}`)}`;
 }
 
 const tokens = (n: number) => n.toLocaleString('en-US');
@@ -340,7 +346,7 @@ export const ACCOUNT_SECTIONS = [
 const section = (id: string, body: string, error?: string) => `<section class="part" id="${id}">\n${body}\n${error === undefined ? '' : `<p class="error" role="alert">${escape(error)}</p>\n`}</section>`;
 const empty = (text: string) => `<p class="hint">${text}</p>`;
 
-export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain, payments, donateUrl, back, currentConsent = CONSENT_VERSION }: AccountView): string {
+export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain, payments, donateUrl, back, currentConsent = CONSENT_VERSION, contactEmail }: AccountView): string {
   // Every action comes back to this page, and a new sign-in does too, with the app's address kept.
   const self = back?.here ?? '/account';
   const signIn = back ? `/sign-in?returnTo=${encodeURIComponent(back.here)}` : '/sign-in';
@@ -396,7 +402,7 @@ ${section('consents', `<h2>Consents</h2>\n${consents}`)}
 ${section('data', `<h2>My data</h2>\n<p class="hint"><a href="/account/export">Download my account data</a> (JSON). Each app will add its own export. Deleting your account is at the bottom of this page.</p>`)}
 ${section('apps', appsSection(appUsage, rootDomain))}
 ${section('ai', aiSection(aiUsage))}
-${section('plan', planSection(user.plan, payments, donateUrl))}
+${section('plan', planSection(user.plan, payments, donateUrl, contactEmail))}
 ${remove}
 ${button('/api/auth/sign-out', {}, 'Sign out', { done: signIn })}`,
     'This account signs you in to every daysofme app.',
@@ -406,7 +412,7 @@ ${button('/api/auth/sign-out', {}, 'Sign out', { done: signIn })}`,
   );
 }
 
-/** The consent page (#103). The terms and privacy texts are placeholders until project-standards#1323 supplies them. */
+/** The consent page (#103). The texts it links to are termsPage and privacyPage below. */
 export function consentPage({ returnTo, appName, version, accepted, sensitive, earlierSensitive = false }: { returnTo: string; appName: string; version: string; accepted: boolean; sensitive: boolean; earlierSensitive?: boolean }): string {
   // The buttons that accept carry the version shown here, so the server can refuse a page that is out of date (#154).
   const here = `/consent?returnTo=${encodeURIComponent(returnTo)}`;
