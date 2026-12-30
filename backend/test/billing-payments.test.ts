@@ -52,19 +52,27 @@ test('the section shows the plan, each paid donation with its receipt and refund
   assert.doesNotMatch(view([], 'javascript:alert(1)'), /javascript:/);
 });
 
+test('the section names whom to ask for a refund, and never refund rules the terms do not have (#167)', () => {
+  const section = (contactEmail?: string | null) => accountPage({ name: 'G', email: 'g@example.net', role: 'user' }, { linked: [], payments: [LINE], ...(contactEmail === undefined ? {} : { contactEmail }) });
+  assert.match(section('help@example.com'), /never sees your card number\. To ask for a refund, write to <a href="mailto:help@example\.com">help@example\.com<\/a>\./);
+  for (const html of [section('help@example.com'), section(null), section()]) assert.doesNotMatch(html, /follow the terms/);
+  assert.doesNotMatch(section(null), /ask for a refund/, 'no address, no sentence');
+});
+
 test('the account page and the export read payments for the signed-in user only', async () => {
   const config: AuthConfig = { baseURL: BASE_URL, rootDomain: 'daysofme.com', secret: 'test-secret-that-is-long-enough-for-better-auth-0123456789', allowedEmails: ['owner@example.com'], mode: 'open', github: { clientId: 'a', clientSecret: 'b' }, google: { clientId: 'c', clientSecret: 'd' }, production: false };
   const db: Record<string, unknown[]> = { user: [], session: [], account: [], verification: [], passkey: [], rateLimit: [], consent: [] };
   const auth = createAuth(config, memoryAdapter(db), async () => db.user!.length, () => {});
   const asked: string[] = [];
   const payments = async (userId: string) => (asked.push(userId), [LINE]);
-  const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {}, payments, donateUrl: 'https://billing.example/donate' }));
+  const { server, base } = await listen(createApp(auth, { baseURL: BASE_URL, rootDomain: config.rootDomain, ping: async () => {}, payments, donateUrl: 'https://billing.example/donate', legal: { operator: null, officerName: null, contactEmail: 'help@example.com' } }));
   try {
     const cookie = sessionCookie(await signInWithGitHub(base, { id: 3, email: 'guest@example.net' }, { ip: '203.0.113.9', userAgent: 'Mozilla/5.0' }));
     const userId = ((await (await fetch(`${base}/api/auth/get-session`, { headers: { cookie, 'x-real-ip': '203.0.113.200' } })).json()) as { user: { id: string } }).user.id;
     const page = await (await fetch(`${base}/account`, { headers: { cookie } })).text();
     assert.match(page, /Donation 5,000 KRW/);
     assert.match(page, /Make a donation/);
+    assert.match(page, /mailto:help@example\.com/);
     const exported = (await (await fetch(`${base}/account/export`, { headers: { cookie } })).json()) as { payments: { id: string; amount: number; currency: string }[] };
     assert.deepEqual(exported.payments.map((p) => [p.id, p.amount, p.currency]), [['don_1', 5000, 'KRW']]);
     assert.ok(!JSON.stringify(exported.payments).includes('receipt.example'), 'the export has no receipt links');
