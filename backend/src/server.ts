@@ -7,6 +7,7 @@ import { createPool } from './db.js';
 import { pgAvatarStore } from './avatar.js';
 import { alertErrorLine, newDeviceWatcher, pgSeenStore, pruneSeen } from './new-device.js';
 import { snsConfigFrom, snsSender } from './sns.js';
+import { pruneExpired } from './retention.js';
 import { closeGracefully, drainEvents } from './shutdown.js';
 import { createRateLimitEvents } from './rate-limit-events.js';
 import { loadLegal, missingLegal } from './legal.js';
@@ -53,8 +54,15 @@ if (revoked) console.log(`signed out ${revoked} user(s) no longer in ALLOWED_EMA
 
 // Sign-in records are kept 12 months (#138): prune on start and then daily, so a long-running process keeps to it.
 const prune = () => pruneSeen(pool).then((n) => n && console.log(`deleted ${n} sign-in record(s) older than 12 months`), (err: unknown) => console.error('pruning sign-in records failed', err));
-void prune();
-setInterval(() => void prune(), 24 * 60 * 60 * 1000).unref();
+// Expired sessions, verification rows and old rate-limit rows hold IP addresses and go on the same schedule (#155).
+const pruneRows = () =>
+  pruneExpired(auth).then(
+    ({ sessions, verifications, rateLimits: limits }) => sessions + verifications + limits > 0 && console.log(`deleted ${sessions} expired session(s), ${verifications} expired verification row(s) and ${limits} old rate-limit row(s)`),
+    (err: unknown) => console.error('pruning expired rows failed', err),
+  );
+const daily = () => void Promise.all([prune(), pruneRows()]);
+daily();
+setInterval(daily, 24 * 60 * 60 * 1000).unref();
 
 const server = app.listen(config.port, () => console.log(`auth http://localhost:${config.port}`));
 

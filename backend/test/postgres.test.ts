@@ -14,6 +14,7 @@ import { type Auth, type AuthConfig, createAuth } from '../src/auth.js';
 import { CONSENT_VERSION } from '../src/consent.js';
 import { createPool } from '../src/db.js';
 import { pgSeenStore, pruneSeen, SEEN_LAST_SQL } from '../src/new-device.js';
+import { pruneExpired } from '../src/retention.js';
 import { BASE_URL, sessionCookie, signInWithGitHub } from './github.js';
 import { listen } from './listen.js';
 
@@ -145,4 +146,31 @@ test('known devices are recognized, pruned by their last use, and go with the us
   assert.deepEqual(await rows('select value_hash from sign_in_seen'), [{ value_hash: 'used' }]);
   await pool.query(`delete from "user" where id = 'seen'`);
   assert.deepEqual(await rows('select value_hash from sign_in_seen'), []);
+});
+
+test('the daily prune deletes expired rows only, and no user, account or open session (#155)', options, async () => {
+  await serve(async (_base, auth) => {
+    await pool.query('delete from session');
+    await pool.query('delete from verification');
+    await pool.query('delete from "rateLimit"');
+    await pool.query(`insert into "user" (id, name, email, "emailVerified", "createdAt", "updatedAt") values ('kept', 'K', 'kept@example.net', true, now(), now())`);
+    await pool.query(`insert into account (id, "accountId", "providerId", "userId", "createdAt", "updatedAt") values ('kept', '9', 'github', 'kept', now(), now())`);
+    for (const [id, expires] of [['old', '-1 minute'], ['open', '1 minute']]) {
+      await pool.query(`insert into session (id, token, "userId", "expiresAt", "createdAt", "updatedAt") values ($1, $1, 'kept', now() + $2::interval, now(), now())`, [id, expires]);
+      await pool.query(`insert into verification (id, identifier, value, "expiresAt", "createdAt", "updatedAt") values ($1, $1, 'v', now() + $2::interval, now(), now())`, [id, expires]);
+    }
+    for (const [id, age] of [['old', 61], ['open', 59]] as const) {
+      await pool.query('insert into "rateLimit" (id, key, count, "lastRequest") values ($1, $1, 1, $2)', [id, Date.now() - age * 60_000]);
+    }
+    // Every other table keeps its rows.
+    const tables = (await rows<{ name: string }>(`select table_name as name from information_schema.tables where table_schema = 'public' and table_type = 'BASE TABLE' and table_name not in ('session', 'verification', 'rateLimit') order by 1`)).map((t) => t.name);
+    const counts = async () => Object.fromEntries(await Promise.all(tables.map(async (name) => [name, (await rows<{ n: number }>(`select count(*)::int as n from "${name}"`))[0]!.n] as const)));
+    const before = await counts();
+    assert.ok(before.user && before.account);
+
+    assert.deepEqual(await pruneExpired(auth), { sessions: 1, verifications: 1, rateLimits: 1 });
+    for (const table of ['session', 'verification', 'rateLimit']) assert.deepEqual(await rows(`select id from "${table}"`), [{ id: 'open' }], table);
+    assert.deepEqual(await counts(), before);
+    assert.deepEqual(await pruneExpired(auth), { sessions: 0, verifications: 0, rateLimits: 0 });
+  });
 });
