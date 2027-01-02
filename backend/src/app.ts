@@ -5,7 +5,7 @@ import express from 'express';
 import { fromNodeHeaders, toNodeHandler } from 'better-auth/node';
 import { appMode, appSensitive, returnMode, returnName } from './apps.js';
 import { CONSENT_VERSION, type ConsentRow, gateProblem } from './consent.js';
-import { type Auth, CLIENT_IP_HEADER, isFreshSession } from './auth.js';
+import { activeSessions, type Auth, endpointPaths, CLIENT_IP_HEADER, isFreshSession } from './auth.js';
 import { describeDevice } from './devices.js';
 import { aboutPage, accountPage, consentPage, FORM_SCRIPT, PASSKEY_SCRIPT, privacyPage, termsPage, privateAppPage, type PasskeyRow, SCRIPT, type SessionRow, signInPage, signOutPage } from './pages.js';
 import { checkProfile } from './profile.js';
@@ -45,9 +45,9 @@ export const CONTENT_SECURITY_POLICY = [
 // The browser half of the passkey flow (#54), served from the installed package instead of a CDN.
 const WEBAUTHN_JS = readFileSync(join(dirname(createRequire(import.meta.url).resolve('@simplewebauthn/browser')), '..', 'dist', 'bundle', 'index.umd.min.js'), 'utf8');
 
-export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; rateLimits?: RateLimitEvents | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined; avatars?: AvatarStore | undefined; payments?: PaymentsReader | undefined; donateUrl?: string | undefined; planReader?: PlanReader | undefined };
+export type AppOptions = { baseURL: string; rootDomain: string; ping: () => Promise<void>; consentVersion?: string; internalToken?: string | undefined; securityEvent?: EmitSecurityEvent | undefined; rateLimits?: RateLimitEvents | undefined; legal?: LegalInfo; aiUsage?: AiUsageReader | undefined; appSummaries?: AppSummariesReader | undefined; avatars?: AvatarStore | undefined; payments?: PaymentsReader | undefined; donateUrl?: string | undefined; planReader?: PlanReader | undefined; appsDelete?: boolean };
 
-export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, rateLimits = createRateLimitEvents((event) => securityEvent?.(event)), legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries, avatars = memoryAvatarStore(), payments: paymentsReader, donateUrl, planReader }: AppOptions) {
+export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersion = CONSENT_VERSION, internalToken, securityEvent, rateLimits = createRateLimitEvents((event) => securityEvent?.(event)), legal = { operator: null, officerName: null, contactEmail: null }, aiUsage, appSummaries, avatars = memoryAvatarStore(), payments: paymentsReader, donateUrl, planReader, appsDelete = false }: AppOptions) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', 'loopback');
@@ -100,6 +100,13 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     });
     next();
   });
+  // An unknown path is answered here: Better Auth would first write a rate-limit row for it (#155). The mount path is compared
+  // too, because Express also matches /API/auth, which Better Auth counts as another path.
+  const isEndpoint = endpointPaths(auth);
+  app.use('/api/auth', (req, res, next) => {
+    if (req.baseUrl === '/api/auth' && isEndpoint(req.path)) return next();
+    res.status(404).json({ message: 'Not found' });
+  });
   // Better Auth reads the raw body itself, so it is mounted before any body parser.
   app.all('/api/auth/*splat', toNodeHandler(auth));
 
@@ -127,11 +134,6 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
   // The browser cookie keeps the lifetime it got at sign-in; the auth pages renew it (#48).
   const renew = async (req: express.Request, res: express.Response, current: { session: { token: string; expiresAt: Date | string } }) =>
     renewSessionCookie(res, (await auth.$context).authCookies.sessionToken, req.headers.cookie, current.session);
-  // Read through the adapter: Better Auth's list-sessions endpoint needs a session younger than a day.
-  const activeSessions = async (userId: string) => {
-    const now = new Date();
-    return (await (await auth.$context).internalAdapter.listSessions(userId)).filter((s) => s.expiresAt > now);
-  };
 
   app.get('/sign-in', async (req, res) => {
     const returnTo = safeReturnTo(query(req.query.returnTo), rootDomain, account);
@@ -155,9 +157,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     if (!current) return res.redirect(303, `/sign-in?returnTo=${encodeURIComponent(back?.here ?? account)}`);
     await renew(req, res, current);
     const accounts = await auth.api.listUserAccounts({ headers: fromNodeHeaders(req.headers) });
-    const sessions: SessionRow[] = (await activeSessions(current.user.id))
-      .sort((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime())
-      .map((s) => ({ id: s.id, current: s.id === current.session.id, device: describeDevice(s.userAgent), ip: s.ipAddress ?? null, createdAt: s.createdAt, lastUsedAt: s.updatedAt }));
+    const sessions: SessionRow[] = (await activeSessions(auth, current.user.id)).map((s) => ({ id: s.id, current: s.id === current.session.id, device: describeDevice(s.userAgent), ip: s.ipAddress ?? null, createdAt: s.createdAt, lastUsedAt: s.updatedAt }));
     // Linking, unlinking and deleting need a session younger than freshAge (#43).
     const canUnlink = isFreshSession(current.session.createdAt, (await auth.$context).sessionConfig.freshAge);
     const passkeys = await (await auth.$context).adapter.findMany<PasskeyRow>({ model: 'passkey', where: [{ field: 'userId', value: current.user.id }] });
@@ -165,7 +165,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     res.type('html').send(
       accountPage(
         { name: current.user.name ?? null, email: current.user.email, ...(({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }) => ({ role, plan, consentVersion, sensitiveConsent, timeZone, locale }))(current.user as { role?: string; plan?: string; consentVersion?: string; sensitiveConsent?: string; timeZone?: string; locale?: string }) },
-        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage, appUsage, rootDomain, payments, back, currentConsent: consentVersion, ...(paymentsReader && donateUrl ? { donateUrl } : {}) },
+        { linked: accounts.map((a) => ({ id: a.id, providerId: a.providerId })), sessions, passkeys, canUnlink, error: linkErrorMessage(query(req.query.error)), aiUsage: usage, appUsage, rootDomain, payments, appsDelete, back, currentConsent: consentVersion, contactEmail: legal.contactEmail, ...(paymentsReader && donateUrl ? { donateUrl } : {}) },
       ),
     );
   });
@@ -178,7 +178,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const current = await session(req);
     if (!current) return res.status(401).json({ message: 'Sign in again to manage your sessions.' });
     const id = typeof req.body?.id === 'string' ? req.body.id : '';
-    const target = (await activeSessions(current.user.id)).find((s) => s.id === id);
+    const target = (await activeSessions(auth, current.user.id)).find((s) => s.id === id);
     if (!target) return res.status(404).json({ message: 'That session has already ended.' });
     if (target.id === current.session.id) return res.status(400).json({ message: 'Use Sign out to end the session on this device.' });
     await auth.api.revokeSession({ body: { token: target.token }, headers: fromNodeHeaders(req.headers) });
@@ -204,7 +204,7 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
     const accounts = await auth.api.listUserAccounts({ headers: fromNodeHeaders(req.headers) });
     const consents = await ctx.adapter.findMany<ConsentRow>({ model: 'consent', where: [{ field: 'userId', value: u.id }] });
     const passkeys = await ctx.adapter.findMany<PasskeyRow>({ model: 'passkey', where: [{ field: 'userId', value: u.id }] });
-    const sessions = await activeSessions(u.id);
+    const sessions = await activeSessions(auth, u.id);
     const data = {
       exportedAt: new Date().toISOString(),
       note: 'Your account data held by the daysofme sign-in service. Each app keeps its own data.',
@@ -304,8 +304,8 @@ export function createApp(auth: Auth, { baseURL, rootDomain, ping, consentVersio
 
   // Public pages the Google consent screen asks for (#77): no session, no scripts.
   app.get('/about', (_req, res) => void res.type('html').send(aboutPage()));
-  app.get('/terms', (_req, res) => void res.type('html').send(termsPage(legal, consentVersion)));
-  app.get('/privacy', (_req, res) => void res.type('html').send(privacyPage(legal, consentVersion)));
+  app.get('/terms', (_req, res) => void res.type('html').send(termsPage(legal, consentVersion, appsDelete)));
+  app.get('/privacy', (_req, res) => void res.type('html').send(privacyPage(legal, consentVersion, appsDelete)));
 
   app.get('/', (_req, res) => res.redirect(303, '/account'));
 

@@ -5,7 +5,7 @@ export const APPS: Readonly<Record<string, { name: string; mode: 'open' | 'owner
   'study-log': { name: 'Study Log', mode: 'open' },
   'health-log': { name: 'Diet, Sleep and Health Log', mode: 'owner-only', sensitive: true },
   'life-journal': { name: 'Life Journal', mode: 'open' },
-  'money-ledger': { name: 'Ledger, Assets, Mock Trading', mode: 'open' },
+  'money-ledger': { name: 'Ledger and Assets', mode: 'open' },
   'cert-manager': { name: 'Cert Manager', mode: 'open' },
   'plan-routine': { name: 'Plan · Practice · Routine · Feedback', mode: 'open' },
   'dev-career-portfolio': { name: 'Dev Career Portfolio', mode: 'open' },

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { alertErrorLine, deviceOf, memorySeenStore, newDeviceWatcher, pruneSeen, SEEN_FK_SQL, SEEN_RETENTION_DAYS, SEEN_TABLE_SQL } from '../src/new-device.js';
+import { alertErrorLine, deviceOf, memorySeenStore, newDeviceWatcher, pgSeenStore, pruneSeen, SEEN_FK_SQL, SEEN_LAST_SQL, SEEN_RETENTION_DAYS, SEEN_TABLE_SQL } from '../src/new-device.js';
 import type { SignInEvent } from '../src/signin-log.js';
 
 const CHROME_131 = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
@@ -70,13 +70,13 @@ test('the device drops version numbers only', () => {
   assert.equal(deviceOf(null), null);
 });
 
-test('sign-in records go with the account and are pruned after 12 months (#138)', async () => {
+test('sign-in records go with the account and are pruned 12 months after their last use (#138, #157)', async () => {
   assert.match(SEEN_TABLE_SQL, /references "user" \(id\) on delete cascade/);
   assert.match(SEEN_FK_SQL, /delete from sign_in_seen where user_id not in \(select id from "user"\)[\s\S]*on delete cascade/);
   const calls: { sql: string; params?: unknown[] }[] = [];
   const pool = { query: async (sql: string, params?: unknown[]) => (calls.push({ sql, params }), { rowCount: 3 }) };
   assert.equal(await pruneSeen(pool as never), 3);
-  assert.match(calls[0]!.sql, /delete from sign_in_seen where first_seen < now\(\)/);
+  assert.match(calls[0]!.sql, /delete from sign_in_seen where last_seen < now\(\)/);
   assert.deepEqual(calls[0]!.params, [SEEN_RETENTION_DAYS]);
   assert.equal(SEEN_RETENTION_DAYS, 365);
 });
@@ -93,4 +93,48 @@ test('in open mode only an owner\'s new device sends an alert (#137)', async () 
   await watch(success('203.0.113.7', CHROME_131, 'guest'));
   assert.equal(sent.length, 1);
   assert.deepEqual(errors, []);
+});
+
+/** Stands in for the table: runs the two statements of the store and the prune, with a clock the test moves. */
+function seenTable() {
+  const rows = new Map<string, { first: number; last: number }>();
+  const clock = { days: 0 };
+  const query = async (sql: string, params: unknown[] = []) => {
+    if (sql.startsWith('insert into sign_in_seen')) {
+      assert.match(sql, /on conflict \(user_id, kind, value_hash\) do update set last_seen = now\(\) returning first_seen = last_seen as first$/);
+      const key = params.join('\n');
+      const row = rows.get(key) ?? { first: clock.days, last: clock.days };
+      rows.set(key, { ...row, last: clock.days });
+      return { rowCount: 1, rows: [{ first: row.first === clock.days }] };
+    }
+    const column = /^delete from sign_in_seen where (first|last)_seen < now\(\) - make_interval\(days => \$1\)$/.exec(sql)![1] as 'first' | 'last';
+    const old = [...rows].filter(([, r]) => r[column] < clock.days - Number(params[0]));
+    for (const [key] of old) rows.delete(key);
+    return { rowCount: old.length, rows: [] };
+  };
+  return { rows, clock, pool: { query } as unknown as Parameters<typeof pgSeenStore>[0] };
+}
+
+test('a device in regular use stays known past 12 months, and one not used for 12 months is forgotten (#157)', async () => {
+  const { rows, clock, pool } = seenTable();
+  const sent: string[] = [];
+  const errors: unknown[] = [];
+  const watch = newDeviceWatcher({ store: pgSeenStore(pool), send: async (t) => void sent.push(t), onError: (e) => errors.push(e) });
+  await watch(success('203.0.113.7', CHROME_131));
+  await watch(success('198.51.100.4', IPHONE));
+  assert.equal(sent.length, 2);
+  for (clock.days = 7; clock.days <= 420; clock.days += 7) {
+    await pruneSeen(pool);
+    await watch(success('203.0.113.7', CHROME_131));
+  }
+  assert.equal(sent.length, 2, 'no alert for a device used every week');
+  assert.equal(rows.size, 2, 'the IP and the device not used for a year are gone');
+  await watch(success('198.51.100.4', IPHONE));
+  assert.equal(sent.length, 3);
+  assert.deepEqual(errors, []);
+});
+
+test('an existing table gets last_seen from first_seen, once (#157)', () => {
+  assert.match(SEEN_TABLE_SQL, /last_seen timestamptz not null default now\(\)/);
+  assert.match(SEEN_LAST_SQL, /if not exists[\s\S]*add column last_seen[\s\S]*set last_seen = first_seen;[\s\S]*set not null/);
 });

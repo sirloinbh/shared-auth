@@ -4,6 +4,7 @@ import type { AppUsage } from './app-summaries.js';
 import { appName } from './apps.js';
 import { CONSENT_VERSION } from './consent.js';
 import { type LegalInfo, missingLegal } from './legal.js';
+import { DEFAULT_TIME_ZONE, isTimeZone } from './profile.js';
 
 // The three pages people see: sign in, account (link the other provider, manage passkeys), sign out.
 // Plain HTML; the stylesheet and scripts are files of their own (/assets/pages.css, /assets/pages.js,
@@ -191,11 +192,16 @@ ${passkeyButton('sign-in', done, `${KEY_MARK}<span>Sign in with a passkey</span>
 /** One active session on the account page. `device` is already a short name (devices.ts). */
 export type SessionRow = { id: string; current: boolean; device: string; ip: string | null; createdAt: Date; lastUsedAt: Date };
 
-// The owner lives in Seoul (the server's timers use Seoul time too), so times are shown in that zone.
-const TIME = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Seoul', dateStyle: 'medium', timeStyle: 'short' });
-const time = (d: Date) => `<time datetime="${d.toISOString()}">${escape(TIME.format(d))}</time>`;
+/** Shows a time of the account page. */
+type ShowTime = (d: Date) => string;
 
-function sessionList(sessions: SessionRow[], self: string): string {
+/** Times in the user's own zone (#160); `zoneNote` names it once above each list, so the rows stay short on a phone. */
+function timesIn(zone: string): { time: ShowTime; zoneNote: string } {
+  const format = new Intl.DateTimeFormat('en-GB', { timeZone: zone, dateStyle: 'medium', timeStyle: 'short' });
+  return { time: (d) => `<time datetime="${d.toISOString()}">${escape(format.format(d))}</time>`, zoneNote: `<p class="hint">Times are in ${escape(zone)}.</p>` };
+}
+
+function sessionList(sessions: SessionRow[], self: string, { time, zoneNote }: ReturnType<typeof timesIn>): string {
   const rows = sessions.map(
     (s) => `<li><span class="grow"><span class="title">${escape(s.device)}</span><span class="meta">${s.ip ? `${escape(s.ip)} · ` : ''}signed in ${time(s.createdAt)} · last used ${time(s.lastUsedAt)}</span></span>${
       s.current ? '<span class="badge">This device</span>' : button('/account/sessions/revoke', { id: s.id }, 'Sign out', { done: self, kind: 'small' })
@@ -203,6 +209,7 @@ function sessionList(sessions: SessionRow[], self: string): string {
   );
   const others = sessions.filter((s) => !s.current).length;
   return `<h2>Active sessions</h2>
+${zoneNote}
 <ul class="list">
 ${rows.join('\n')}
 </ul>
@@ -212,13 +219,13 @@ ${others > 1 ? button('/api/auth/revoke-other-sessions', {}, 'Sign out other dev
 /** A passkey registered on /account, as the account page lists it. */
 export type PasskeyRow = { id: string; name: string | null; createdAt: Date };
 
-function passkeyList(passkeys: PasskeyRow[], canAdd: boolean, self: string, signIn: string): string {
+function passkeyList(passkeys: PasskeyRow[], canAdd: boolean, self: string, signIn: string, { time, zoneNote }: ReturnType<typeof timesIn>): string {
   const rows = passkeys.map(
     (k) =>
       `<li><span class="grow"><span class="title">${escape(k.name || 'Passkey')}</span><span class="meta">added ${time(k.createdAt)}</span></span>${button('/api/auth/passkey/delete-passkey', { id: k.id }, 'Remove', { done: self, kind: 'small' })}</li>`,
   );
   return `<h2>Passkeys</h2>
-<p class="lead">A passkey signs you in if GitHub and Google are both unavailable. Add one on each device you use.</p>
+<p class="lead">A passkey signs you in if GitHub and Google are both unavailable. Add one on each device you use.</p>${rows.length ? `\n${zoneNote}` : ''}
 <ul class="list">
 ${rows.join('\n') || '<li><span class="grow muted">No passkey yet</span></li>'}
 </ul>
@@ -245,10 +252,14 @@ export type AccountView = {
   payments?: PaymentLine[] | null;
   /** Where to donate (shared-billing's /donate); the link is shown only with `payments` */
   donateUrl?: string;
+  /** Whether deleting the account also deletes the data in the apps (#151); see `DELETION`. */
+  appsDelete?: boolean;
   /** The app the user came from (#158): its address and name, and `here`, this page's absolute address that keeps it. */
   back?: { url: string; appName: string; here: string } | undefined;
   /** The version of the terms that needs consent now; the consent gate compares with it too. */
   currentConsent?: string;
+  /** The operator's contact address (legal.ts), for refund requests; null while it is not set. */
+  contactEmail?: string | null;
 };
 
 const profileForm = (user: { name: string | null; email: string; timeZone?: string | null; locale?: string | null }, self: string) => `<form class="form" data-endpoint="/account/profile" data-done="${escape(self)}#profile">
@@ -263,7 +274,8 @@ const profileForm = (user: { name: string | null; email: string; timeZone?: stri
 ${button('/account/profile', { removeImage: true }, 'Remove image', { done: `${self}#profile`, kind: 'small' })}
 <p class="hint">Without an upload, your image comes from GitHub or Google.</p>`;
 
-const ZONES = Intl.supportedValuesOf('timeZone');
+// The runtime's list has no UTC, which is a common choice.
+const ZONES = ['UTC', ...Intl.supportedValuesOf('timeZone').filter((zone) => zone !== 'UTC')];
 
 /** The signed-in user as the account center shows it. */
 export type AccountUser = { name: string | null; email: string; timeZone?: string | null; locale?: string | null; role?: string | null; plan?: string | null; consentVersion?: string | null; sensitiveConsent?: string | null };
@@ -285,8 +297,11 @@ function appsSection(apps: AppUsage[] | undefined, rootDomain = 'daysofme.com'):
 const won = (n: number) => `${n.toLocaleString('en-US')} KRW`;
 const STATUS_TEXT: Record<string, string> = { paid: 'Paid', pending: 'Not completed', failed: 'Failed', review: 'Being checked' };
 
-/** The plan and payments section: the plan, then each donation with its status, any refund and the PortOne receipt (#1628). */
-function planSection(plan: string | null | undefined, payments: PaymentLine[] | null | undefined, donateUrl: string | undefined): string {
+/**
+ * The plan and payments section: the plan, then each donation with its status, any refund and the PortOne receipt (#1628).
+ * The terms have no refund rules yet, so it names whom to ask instead of pointing to them (#167).
+ */
+function planSection(plan: string | null | undefined, payments: PaymentLine[] | null | undefined, donateUrl: string | undefined, contactEmail: string | null | undefined): string {
   const head = `<h2>Plan and payments</h2>\n<ul class="list"><li><span class="grow"><span class="title">Current plan</span></span><span class="badge">${escape(plan ?? 'free')}</span></li></ul>`;
   if (payments === undefined) return `${head}\n${empty('Payments will appear here when paid plans exist.')}`;
   const donate = donateUrl && /^https?:\/\//.test(donateUrl) ? `<p class="hint"><a href="${escape(donateUrl)}">Make a donation</a></p>` : '';
@@ -300,7 +315,8 @@ function planSection(plan: string | null | undefined, payments: PaymentLine[] | 
       return `<li><span class="grow"><span class="title">Donation ${won(p.amount)}</span><span class="meta"><time datetime="${escape(p.createdAt)}">${escape(p.createdAt.slice(0, 10))}</time> · ${escape(STATUS_TEXT[p.status] ?? p.status)}${refund}</span></span>${receipt}</li>`;
     })
     .join('\n');
-  return `${head}\n<ul class="list">\n${rows}\n</ul>\n${donate}${empty('Cards are handled by PortOne; this site never sees your card number. Refunds follow the terms.')}`;
+  const refunds = contactEmail ? ` To ask for a refund, write to <a href="mailto:${escape(contactEmail)}">${escape(contactEmail)}</a>.` : '';
+  return `${head}\n<ul class="list">\n${rows}\n</ul>\n${donate}${empty(`Cards are handled by PortOne; this site never sees your card number.${refunds}`)}`;
 }
 
 const tokens = (n: number) => n.toLocaleString('en-US');
@@ -315,6 +331,31 @@ function aiSection(usage: AiUsage | null | undefined): string {
   const over = limit && usage.tokensUsed >= limit ? '<p class="hint">You have reached this month\'s allowance. It starts again next month.</p>' : '';
   return `${head}\n<ul class="list"><li><span class="grow"><span class="title">Tokens used in ${escape(usage.month)}</span><span class="meta">${limit ? `of ${tokens(limit)} this month` : 'no monthly limit'}</span></span><span class="badge">${tokens(usage.tokensUsed)}</span></li></ul>\n${meter}${over}`;
 }
+
+/**
+ * What the account page, the terms and the privacy policy say about deleting an account (#151). `everywhere` is true only
+ * while apps are configured to receive user.deleted (APP_EVENT_URLS); without them the pages must not promise it.
+ * Raise CONSENT_VERSION (consent.ts) when the shown text changes, also when it changes because receivers were configured.
+ */
+const DELETION = {
+  everywhere: {
+    account: 'This removes your account and tells every app to delete your data. It cannot be undone.',
+    confirm: 'Delete your account and all your data in every app? This cannot be undone.',
+    terms: 'You can leave at any time by deleting your account; deleting removes your data in every app.',
+    kept: 'Your account and app data: until you delete your account, or the purpose ends.',
+    deleted: 'When you delete your account, your data is removed from every app.',
+    right: 'delete your account from your account page; every app removes your data.',
+  },
+  accountOnly: {
+    account: 'This deletes your sign-in account. The data you entered in the apps is not deleted with it: to have that deleted too, write to the contact in the <a href="/privacy">privacy policy</a> before you delete your account. It cannot be undone.',
+    confirm: 'Delete your sign-in account? The data you entered in the apps is not deleted with it. This cannot be undone.',
+    terms: 'You can leave at any time by deleting your account. That deletes your sign-in account; to have the data you entered in the apps deleted too, write to the contact below before you delete your account.',
+    kept: 'Your sign-in account: until you delete it, or the purpose ends. The data you enter in the apps: until you ask for it to be deleted, or the purpose ends.',
+    deleted: 'When you delete your account, your sign-in account is deleted. The data you entered in the apps is deleted when you ask the contact above.',
+    right: 'delete your sign-in account from your account page. To have the data you entered in the apps deleted too, write to the contact above before you delete your account.',
+  },
+} as const;
+const deletionText = (appsDelete: boolean) => DELETION[appsDelete ? 'everywhere' : 'accountOnly'];
 
 /** The sections of the account center, in order: id and label. Each is a block of the one /account page, reached by its anchor. */
 export const ACCOUNT_SECTIONS = [
@@ -332,11 +373,13 @@ export const ACCOUNT_SECTIONS = [
 const section = (id: string, body: string, error?: string) => `<section class="part" id="${id}">\n${body}\n${error === undefined ? '' : `<p class="error" role="alert">${escape(error)}</p>\n`}</section>`;
 const empty = (text: string) => `<p class="hint">${text}</p>`;
 
-export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain, payments, donateUrl, back, currentConsent = CONSENT_VERSION }: AccountView): string {
+export function accountPage(user: AccountUser, { linked, sessions = [], passkeys = [], canUnlink = true, error, aiUsage, appUsage, rootDomain, payments, donateUrl, back, currentConsent = CONSENT_VERSION, contactEmail, appsDelete = false }: AccountView): string {
+  const deletion = deletionText(appsDelete);
   // Every action comes back to this page, and a new sign-in does too, with the app's address kept.
   const self = back?.here ?? '/account';
   const signIn = back ? `/sign-in?returnTo=${encodeURIComponent(back.here)}` : '/sign-in';
   const consentLink = back ? `/consent?returnTo=${encodeURIComponent(back.here)}` : '/consent';
+  const times = timesIn(user.timeZone && isTimeZone(user.timeZone) ? user.timeZone : DEFAULT_TIME_ZONE);
   // The last provider can never be unlinked: it is the only way to sign in.
   const unlinkable = linked.length > 1;
   const rows = PROVIDERS.map((p) => {
@@ -364,7 +407,7 @@ export function accountPage(user: AccountUser, { linked, sessions = [], passkeys
       : empty(`You have not accepted the terms yet. <a href="${escape(consentLink)}">Review and accept</a>`);
   const remove = isOwner
     ? ''
-    : section('delete', `<h2>Delete my account</h2>\n<p class="hint">This removes your account and tells every app to delete your data. It cannot be undone.</p>\n${canUnlink ? button('/api/auth/delete-user', {}, 'Delete my account', { done: '/sign-in', kind: 'danger', confirm: 'Delete your account and all your data in every app? This cannot be undone.' }) : `<p class="hint">Deleting needs a sign-in from the last day. ${signInAgain('Sign in again to delete your account')}</p>`}`, '');
+    : section('delete', `<h2>Delete my account</h2>\n<p class="hint">${deletion.account}</p>\n${canUnlink ? button('/api/auth/delete-user', {}, 'Delete my account', { done: '/sign-in', kind: 'danger', confirm: deletion.confirm }) : `<p class="hint">Deleting needs a sign-in from the last day. ${signInAgain('Sign in again to delete your account')}</p>`}`, '');
   return layout(
     'Account',
     `${back ? `<p class="back"><a href="${escape(back.url)}">Back to ${escape(back.appName)}</a></p>\n` : ''}<h1>${escape(user.name ?? user.email)}</h1>
@@ -381,13 +424,13 @@ ${rows}
 </ul>
 ${linkNote}
 ${unlinkNote}
-${passkeyList(passkeys, canUnlink, self, signIn)}`, error ?? '')}
-${section('sessions', sessions.length ? sessionList(sessions, self) : '<h2>Active sessions</h2>' + empty('No other sessions.'), '')}
+${passkeyList(passkeys, canUnlink, self, signIn, times)}`, error ?? '')}
+${section('sessions', sessions.length ? sessionList(sessions, self, times) : '<h2>Active sessions</h2>' + empty('No other sessions.'), '')}
 ${section('consents', `<h2>Consents</h2>\n${consents}`)}
 ${section('data', `<h2>My data</h2>\n<p class="hint"><a href="/account/export">Download my account data</a> (JSON). Each app will add its own export. Deleting your account is at the bottom of this page.</p>`)}
 ${section('apps', appsSection(appUsage, rootDomain))}
 ${section('ai', aiSection(aiUsage))}
-${section('plan', planSection(user.plan, payments, donateUrl))}
+${section('plan', planSection(user.plan, payments, donateUrl, contactEmail))}
 ${remove}
 ${button('/api/auth/sign-out', {}, 'Sign out', { done: signIn })}`,
     'This account signs you in to every daysofme app.',
@@ -397,7 +440,7 @@ ${button('/api/auth/sign-out', {}, 'Sign out', { done: signIn })}`,
   );
 }
 
-/** The consent page (#103). The terms and privacy texts are placeholders until project-standards#1323 supplies them. */
+/** The consent page (#103). The texts it links to are termsPage and privacyPage below. */
 export function consentPage({ returnTo, appName, version, accepted, sensitive, earlierSensitive = false }: { returnTo: string; appName: string; version: string; accepted: boolean; sensitive: boolean; earlierSensitive?: boolean }): string {
   // The buttons that accept carry the version shown here, so the server can refuse a page that is out of date (#154).
   const here = `/consent?returnTo=${encodeURIComponent(returnTo)}`;
@@ -470,7 +513,7 @@ export function aboutPage(): string {
 }
 
 /** The terms of service (#116): a draft for the operator to review. Public, no scripts. */
-export function termsPage(legal: LegalInfo, version: string): string {
+export function termsPage(legal: LegalInfo, version: string, appsDelete = false): string {
   return layout(
     'Terms of service',
     `<h1>Terms of service</h1>
@@ -495,7 +538,7 @@ ${draftNotice(legal)}
 <h2>Availability and changes</h2>
 <p>The apps are offered as they are, with no promise that they are always available or free of errors, and the operator is not liable for loss that the law allows to be excluded. Features and these terms can change; a new version of the terms asks for your consent again.</p>
 <h2>Suspension and ending</h2>
-<p>The operator can suspend an account that breaks these terms or puts the service at risk. You can leave at any time by deleting your account; deleting removes your data in every app.</p>
+<p>The operator can suspend an account that breaks these terms or puts the service at risk. ${deletionText(appsDelete).terms}</p>
 <h2>Payments</h2>
 <p>Prices, billing, cancellation and refunds will be written here before any paid plan or payment is offered.</p>
 <h2>Contact and law</h2>
@@ -509,7 +552,8 @@ ${draftNotice(legal)}
 }
 
 /** The privacy policy (#116): what is collected, why, how long, who processes it, transfers abroad. Public, no scripts. */
-export function privacyPage(legal: LegalInfo, version: string): string {
+export function privacyPage(legal: LegalInfo, version: string, appsDelete = false): string {
+  const deletion = deletionText(appsDelete);
   return layout(
     'Privacy policy',
     `<h1>Privacy policy</h1>
@@ -531,9 +575,9 @@ ${draftNotice(legal)}
 <p>Health and body data (workouts, diet, sleep, health notes) is sensitive information. Apps that keep it work only if you give a separate consent on the consent page, and you can withdraw it there at any time; the app then stops answering.</p>
 <h2>How long it is kept</h2>
 <ul>
-<li>Your account and app data: until you delete your account, or the purpose ends.</li>
+<li>${deletion.kept}</li>
 <li>Sessions: up to 30 days after sign-in. Security records: 12 months. Consent records: as long as the account exists.</li>
-<li>When you delete your account, your data is removed from every app. Backups made before then expire on their normal schedule and are not used for anything else.</li>
+<li>${deletion.deleted} Backups made before then expire on their normal schedule and are not used for anything else.</li>
 </ul>
 <h2>Who handles it, and transfers abroad</h2>
 <ul>
@@ -546,7 +590,7 @@ ${draftNotice(legal)}
 <ul>
 <li><strong>Read and correct</strong>: your account page shows your information and lets you edit your profile.</li>
 <li><strong>Download</strong>: <a href="/account/export">download your account data</a> (JSON). Each app will add its own export.</li>
-<li><strong>Delete</strong>: delete your account from your account page; every app removes your data.</li>
+<li><strong>Delete</strong>: ${deletion.right}</li>
 <li><strong>Withdraw consent</strong>: on the <a href="/consent">consent page</a>. Withdrawing the terms means leaving the service.</li>
 <li>You can also ask the privacy officer above, and complain to the Personal Information Protection Commission.</li>
 </ul>

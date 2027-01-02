@@ -86,7 +86,7 @@ test('the account center has every section reachable from the navigation, with e
 
 test('a user can delete the account, the owner cannot', () => {
   const user = accountPage({ name: 'G', email: 'g@example.net', role: 'user' }, { linked: [] });
-  assert.match(user, /data-endpoint="\/api\/auth\/delete-user"[^>]*data-confirm="Delete your account/);
+  assert.match(user, /data-endpoint="\/api\/auth\/delete-user"[^>]*data-confirm="Delete your sign-in account/);
   assert.match(user, /<span class="badge">User<\/span>/);
   const owner = accountPage({ name: 'O', email: 'o@example.com', role: 'owner' }, { linked: [] });
   assert.doesNotMatch(owner, /delete-user/);

@@ -182,9 +182,11 @@ export function authOptions(
           if ((user as { role?: string }).role === 'owner') throw new APIError('FORBIDDEN', { message: 'The owner account cannot be deleted here.' });
         },
         afterDelete: async (user) => {
+          const apps = (config.appEventUrls ?? []).length;
           const failures = await notifyUserDeleted({ urls: config.appEventUrls ?? [], secret: config.appEventSecret ?? '' }, user.id);
-          config.securityEvent?.({ type: 'account.deleted', userId: user.id, details: { apps: (config.appEventUrls ?? []).length, failures: failures.length } });
-          console.log(JSON.stringify({ time: new Date().toISOString(), level: failures.length ? 'warn' : 'info', event: 'user_deleted', userId: user.id, apps: (config.appEventUrls ?? []).length, failures }));
+          config.securityEvent?.({ type: 'account.deleted', userId: user.id, details: { apps, failures: failures.length } });
+          // A warning also without a receiver: the user's data then stays in the apps, which someone has to know (#151).
+          console.log(JSON.stringify({ time: new Date().toISOString(), level: failures.length || !apps ? 'warn' : 'info', event: 'user_deleted', userId: user.id, apps, failures }));
         },
       },
     },
@@ -312,6 +314,32 @@ export function createAuth(
   const isSuspended: IsSuspended = async (userId) => !!((await (await auth.$context).internalAdapter.findUserById(userId)) as { suspendedAt?: unknown } | null)?.suspendedAt;
   const auth = betterAuth(authOptions(config, database, countUsers, findUserEmail, signInLog, isSuspended));
   return auth;
+}
+
+/**
+ * Whether Better Auth has an endpoint at this path (relative to /api/auth). Its rate limit runs before its router and writes
+ * one row per IP and path, so a path that does not exist must not reach it (#155). Paths with a parameter are left out,
+ * because any value would make a row: only the callbacks of the two providers are real, and password resets are not used.
+ */
+export function endpointPaths(auth: Auth): (path: string) => boolean {
+  const paths = new Set(['/callback/github', '/callback/google']);
+  for (const endpoint of Object.values(auth.api) as { path?: string }[]) if (endpoint.path && !endpoint.path.includes(':')) paths.add(endpoint.path);
+  return (path) => paths.has(path);
+}
+
+/** More sessions than one person has; without a limit Better Auth's adapter returns 100 rows in no order. */
+const MAX_SESSIONS = 1000;
+
+export type ActiveSession = { id: string; token: string; userId: string; expiresAt: Date; createdAt: Date; updatedAt: Date; ipAddress?: string | null; userAgent?: string | null };
+
+/** The user's sessions that have not expired, last used first. Better Auth's listSessions also counts expired rows towards its 100 (#155). */
+export async function activeSessions(auth: Auth, userId: string): Promise<ActiveSession[]> {
+  return (await auth.$context).adapter.findMany<ActiveSession>({
+    model: 'session',
+    where: [{ field: 'userId', value: userId }, { field: 'expiresAt', operator: 'gt', value: new Date() }],
+    sortBy: { field: 'updatedAt', direction: 'desc' },
+    limit: MAX_SESSIONS,
+  });
 }
 
 const USER_PAGE = 100;

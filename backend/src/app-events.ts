@@ -1,6 +1,8 @@
 // Tells the apps that a user was deleted (#97), so each app can remove that user's data. The apps and
 // shared-auth share the private Docker network; the call carries a shared secret and is best effort.
 
+import type { AuthMode } from './rules.js';
+
 export type AppEventConfig = { urls: string[]; secret: string };
 
 export type AppEvent = { event: 'user.deleted'; userId: string; at: string };
@@ -37,6 +39,11 @@ export async function notifyUserDeleted(
     }),
   );
   return failures;
+}
+
+/** The start log line for open sign-up without a receiver (#151): users could delete their account, and their app data would stay. */
+export function noReceiversWarning(mode: AuthMode | undefined, urls: string[] = []): string | null {
+  return mode === 'open' && !urls.length ? 'WARNING: AUTH_MODE is open but APP_EVENT_URLS is empty, so deleting an account leaves its data in the apps' : null;
 }
 
 const hostOf = (url: string) => {
